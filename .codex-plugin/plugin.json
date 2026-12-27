@@ -1,0 +1,43 @@
+{
+  "name": "10xfps",
+  "version": "0.1.0",
+  "description": "Make any PC game you own run faster and prove it: finds why it is slow, applies known fixes with one-command undo, measures before and after, and remembers what worked.",
+  "author": {
+    "name": "Nicholas Slattery",
+    "url": "https://github.com/NicholasSlattery"
+  },
+  "homepage": "https://github.com/NicholasSlattery/10xfps",
+  "repository": "https://github.com/NicholasSlattery/10xfps",
+  "license": "MIT",
+  "keywords": [
+    "gaming",
+    "fps",
+    "performance",
+    "optimization",
+    "benchmark",
+    "stutter",
+    "dxvk",
+    "physx",
+    "presentmon",
+    "agent-skills"
+  ],
+  "skills": "./skills/",
+  "interface": {
+    "displayName": "10xfps",
+    "shortDescription": "Make any PC game run faster, with proof",
+    "longDescription": "Make any PC game you own run faster and prove it: finds why it is slow, applies known fixes with one-command undo, measures before and after, and remembers what worked.",
+    "developerName": "Nicholas Slattery",
+    "category": "Developer Tools",
+    "capabilities": [
+      "Interactive",
+      "Write"
+    ],
+    "websiteURL": "https://github.com/NicholasSlattery/10xfps",
+    "defaultPrompt": [
+      "Optimize a game I have installed",
+      "Why does this game stutter?",
+      "Is this FPS booster repo safe?"
+    ],
+    "brandColor": "#FF7A2E"
+  }
+}

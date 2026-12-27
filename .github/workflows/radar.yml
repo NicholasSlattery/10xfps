@@ -1,0 +1,25 @@
+name: radar
+on:
+  schedule:
+    - cron: "17 6 * * 1"
+  workflow_dispatch:
+permissions:
+  contents: read
+  issues: write
+jobs:
+  radar:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python skills/optimize-game/scripts/fps.py radar --discover --days 60 > radar.md
+      # One open issue, rewritten each week. A person decides what becomes a note.
+      - run: |
+          old=$(gh issue list --search 'in:title "Radar: new performance fixes"' --state open --json number --jq '.[0].number // empty')
+          if [ -n "$old" ]; then gh issue edit "$old" --body-file radar.md
+          else gh issue create --title "Radar: new performance fixes" --body-file radar.md; fi

@@ -1,0 +1,15 @@
+{
+  "name": "10xfps",
+  "description": "Make any PC game you own run faster and prove it: finds why it is slow, applies known fixes with one-command undo, measures before and after, and remembers what worked.",
+  "owner": {
+    "name": "Nicholas Slattery",
+    "url": "https://github.com/NicholasSlattery"
+  },
+  "plugins": [
+    {
+      "name": "10xfps",
+      "source": "./",
+      "description": "Make any PC game you own run faster and prove it: finds why it is slow, applies known fixes with one-command undo, measures before and after, and remembers what worked."
+    }
+  ]
+}

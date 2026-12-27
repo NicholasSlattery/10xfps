@@ -1,0 +1,332 @@
+"""Run with: python -m unittest discover tests"""
+import io
+import json
+import os
+import random
+import struct
+import sys
+import tempfile
+import unittest
+import zipfile
+from contextlib import redirect_stderr, redirect_stdout
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
+import fps  # noqa: E402
+from tenx import Fail, bench, changes, games, github, goal, kb, pe, scan  # noqa: E402
+
+
+def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
+    """A tiny but valid PE file with an import table."""
+    plus = bits == 64
+    opt = bytearray(240 if plus else 224)
+    struct.pack_into("<H", opt, 0, 0x20B if plus else 0x10B)
+    dirs = 112 if plus else 96
+    struct.pack_into("<I", opt, dirs - 4, 16)
+    struct.pack_into("<II", opt, dirs + 8, 0x1000, 20 * (len(imports) + 1))
+    body = bytearray(20 * (len(imports) + 1))
+    for i, name in enumerate(imports):
+        struct.pack_into("<I", body, i * 20 + 12, 0x1000 + len(body))
+        body += name.encode() + b"\0"
+    body += extra
+    head = bytearray(0x40)
+    head[:2] = b"MZ"
+    struct.pack_into("<I", head, 0x3C, 0x40)
+    coff = struct.pack("<HHIIIHH", 0x8664 if plus else 0x14C, 1, 0, 0, 0, len(opt), 0x22 if laa else 0x02)
+    sect = struct.pack("<8sIIIIIIHHI", b".rdata", len(body), 0x1000, len(body), 0x400, 0, 0, 0, 0, 0)
+    data = bytes(head) + b"PE\0\0" + coff + bytes(opt) + sect
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(data.ljust(0x400, b"\0") + bytes(body))
+
+
+def cli(*args):
+    out, err = io.StringIO(), io.StringIO()
+    with redirect_stdout(out), redirect_stderr(err):
+        code = fps.main(list(args))
+    return code, out.getvalue(), err.getvalue()
+
+
+class Base(unittest.TestCase):
+    def setUp(self):
+        t = tempfile.TemporaryDirectory()
+        self.addCleanup(t.cleanup)
+        self.tmp = Path(t.name).resolve()
+        os.environ["TENXFPS_HOME"] = str(self.tmp / "home")
+        self.addCleanup(os.environ.pop, "TENXFPS_HOME")
+        self.game = self.tmp / "Some Game"
+
+    def scan(self, **kw):
+        return scan.scan({"name": "Some Game", "path": str(self.game), "store": "folder", "appid": None, **kw})
+
+
+class Scan(Base):
+    def test_pe(self):
+        fake_exe(self.game / "a.exe", ["d3d9.dll", "KERNEL32.dll"], 32, False)
+        p = pe.parse(self.game / "a.exe")
+        self.assertEqual((p["bits"], p["large_address_aware"], p["imports"]), (32, False, ["d3d9.dll", "kernel32.dll"]))
+
+    def test_garbage_is_not_a_pe(self):
+        self.game.mkdir()
+        for data in (b"", b"MZ", b"MZ" + b"\xff" * 100, os.urandom(500)):
+            (self.game / "x.exe").write_bytes(data)
+            self.assertIsNone(pe.parse(self.game / "x.exe"))
+
+    def test_physx_game_finds_unhobblex(self):
+        fake_exe(self.game / "Binaries/Win32/Some.exe", ["d3d9.dll"], 32)
+        fake_exe(self.game / "Binaries/Win32/PhysXLoader.dll", [], 32)
+        fake_exe(self.game / "Binaries/Win32/UnSetup.exe", [], 32, extra=b"x" * 9000)
+        s = self.scan()
+        self.assertTrue(s["exe"].endswith("Some.exe"))
+        self.assertEqual(s["apis"], ["d3d9"])
+        self.assertEqual(kb.candidates(set(s["facts"]), False)["fixes"][0]["id"], "unhobblex")
+
+    def test_unreal_picks_shipping_exe_and_version(self):
+        fake_exe(self.game / "Launcher.exe", extra=b"y" * 9000)
+        fake_exe(self.game / "Proj/Binaries/Win64/Proj-Win64-Shipping.exe", ["d3d12.dll"], extra=b"++UE5+Release-5.3-CL-1\0")
+        s = self.scan()
+        self.assertEqual((s["engine"], s["engine_detail"]), ("unreal", "UE5.3"))
+        self.assertIn("engine:ue5", s["facts"])
+
+    def test_anticheat_blocks_code_but_keeps_advice(self):
+        fake_exe(self.game / "Some.exe", ["d3d11.dll", "d3d9.dll"])
+        (self.game / "EasyAntiCheat").mkdir()
+        (self.game / "EasyAntiCheat/settings.json").write_text("{}")
+        s = self.scan()
+        self.assertEqual(s["anticheat"], ["Easy Anti-Cheat"])
+        found = kb.candidates(set(s["facts"]), True)
+        self.assertIn("dxvk", [n["id"] for n in found["blocked"]])
+        self.assertTrue(all(n["loads_code"] == "no" for n in found["fixes"]))
+        self.assertIn("settings-hunt", [n["id"] for n in found["fixes"]])
+
+    def test_empty_folder(self):
+        self.game.mkdir()
+        s = self.scan()
+        self.assertIsNone(s["exe"])
+        self.assertTrue(s["warnings"])
+
+    def test_name_matching(self):
+        self.assertEqual(games.score("LEGO Batman: The Videogame", "LEGO® Batman™: The Videogame"), 1)
+        self.assertGreater(games.score("btd6", "Bloons TD 6"), games.score("btd6", "Balatro"))
+        self.assertGreater(games.score("gta5", "Grand Theft Auto 5"), 0.9)
+        self.assertLess(games.score("portal", "Balatro"), 0.6)
+
+
+class Goal(Base):
+    def brief(self, anticheat):
+        fake_exe(self.game / "Some.exe", ["d3d9.dll"])
+        s = {**self.scan(), "anticheat": anticheat}
+        hw = {"cpu": "c", "gpus": [{"name": "g"}], "findings": []}
+        return goal.brief(s, hw, kb.candidates(set(s["facts"]), bool(anticheat)), None, "10x", None, "fps")
+
+    def test_bold_without_anticheat(self):
+        self.assertIn("Fix the engine", self.brief([]))
+
+    def test_careful_with_anticheat(self):
+        text = self.brief(["BattlEye"])
+        self.assertNotIn("Fix the engine", text)
+        self.assertNotIn("permission to be bold", text)
+        self.assertIn("No DLLs", text)
+
+
+class Bench(Base):
+    def csv(self, name, frames, header="Application,SwapChainAddress,FrameType,MsBetweenPresents,MsGPUBusy,MsCPUBusy", row=None):
+        p = self.tmp / name
+        row = row or (lambda f: f"g.exe,0x1,Application,{f},{f * .97},{f * .3}")
+        p.write_text("\n".join([header] + [row(f) for f in frames]), "utf-8")
+        return p
+
+    def test_math(self):
+        m = bench.load(self.csv("a.csv", [10.0] * 990 + [50.0] * 10))
+        self.assertEqual(m["avg_fps"], round(1000 / 10.4, 1))
+        self.assertEqual(m["low1_fps"], 20)
+        self.assertEqual(m["limit"], "gpu")
+
+    def test_isolated_hitch_is_counted(self):
+        frames = [10.0] * 1000
+        frames[500] = 60.0
+        self.assertAlmostEqual(bench.load(self.csv("a.csv", frames))["hitches_per_min"], 6.0, delta=0.1)
+
+    def test_generated_frames_and_overlays_left_out(self):
+        p = self.csv("a.csv", [10.0] * 200)
+        with open(p, "a") as f:
+            f.write("\n" + "\n".join(["g.exe,0x1,Intel XeSS-FG,1,1,1"] * 200 + ["g.exe,0x2,Application,1,1,1"] * 50))
+        m = bench.load(p)
+        self.assertEqual((m["avg_fps"], m["generated_frames_ignored"]), (100, 200))
+
+    def test_other_formats(self):
+        old = self.csv("v1.csv", [20.0] * 200, "Application,msBetweenPresents,msGPUActive", lambda f: f"g.exe,{f},5")
+        self.assertEqual(bench.load(old)["avg_fps"], 50)
+        mango = self.csv("m.csv", [20.0] * 200, "os,cpu\nLinux,x\nfps,frametime,cpu_load", lambda f: f"50,{f},10")
+        self.assertEqual(bench.load(mango)["avg_fps"], 50)
+
+    def test_bad_files(self):
+        with self.assertRaises(Fail):
+            bench.load(self.csv("x.csv", [1] * 200, "a,b", lambda f: "1,2"))
+        with self.assertRaises(Fail):
+            bench.load(self.csv("y.csv", [10.0] * 5))
+
+    def test_judge(self):
+        self.assertEqual(bench.judge([60, 61, 62], [80, 81, 82], True)[0], "better")
+        self.assertEqual(bench.judge([60, 61, 62], [80, 81, 82], False)[0], "worse")
+        self.assertEqual(bench.judge([60, 61, 62], [61.5, 90, 95], True)[0], "no change")  # overlaps
+        self.assertEqual(bench.judge([60, 60.1, 60.2], [60.5, 60.6, 60.7], True)[0], "no change")  # apart but tiny
+        self.assertEqual(bench.judge([60, 61], [90, 91], True)[0], "not enough runs")
+        self.assertEqual(bench.judge([0, 0, 0], [0, 0, 0], False)[0], "no change")
+
+    def test_noise_rarely_wins(self):
+        rng = random.Random(1)
+        wins = sum(bench.judge(*([rng.gauss(60, 2) for _ in range(3)] for _ in range(2)), True)[0] == "better"
+                   for _ in range(4000))
+        self.assertLess(wins / 4000, 0.055)
+
+    def test_cli_round_trip(self):
+        fake_exe(self.game / "Some.exe")
+        for label, ms in (("baseline", 20.0), ("fix", 10.0)):
+            files = [str(self.csv(f"{label}{i}.csv", [ms + i / 100] * 300)) for i in range(3)]
+            self.assertEqual(cli("bench", "import", str(self.game), *files, "--label", label, "--scene", "s")[0], 0)
+        code, out, _ = cli("bench", "compare", str(self.game), "baseline", "fix", "--json")
+        self.assertEqual(json.loads(out)["rows"][0]["verdict"], "better")
+        self.assertEqual(code, 0)
+        self.assertEqual(cli("bench", "import", str(self.game), files[0], "--label", "fix", "--scene", "other")[0], 1)
+
+
+class Changes(Base):
+    def setUp(self):
+        super().setUp()
+        fake_exe(self.game / "Some.exe", ["d3d9.dll"], 32)
+        self.ini = self.game / "game.ini"
+        self.ini.write_bytes(b"[Video]\r\nvsync=1\r\nPaths=a\r\nPaths=b\r\n\r\n[Audio]\r\nvsync=9\r\n")
+        self.dll = self.tmp / "d3d9.dll"
+        self.dll.write_bytes(b"new")
+
+    def test_apply_and_undo_is_exact(self):
+        before = self.ini.read_bytes()
+        m = changes.apply(self.scan(), "t", [str(self.dll)], ["game.ini::Video::vsync=0", "game.ini::Video::fps=0"])
+        self.assertEqual(self.ini.read_bytes(),
+                         b"[Video]\r\nvsync=0\r\nPaths=a\r\nPaths=b\r\nfps=0\r\n\r\n[Audio]\r\nvsync=9\r\n")
+        self.assertTrue((self.game / "d3d9.dll").is_file())
+        changes.undo(m["id"])
+        self.assertEqual(self.ini.read_bytes(), before)
+        self.assertFalse((self.game / "d3d9.dll").exists())
+        with self.assertRaises(Fail):
+            changes.undo(m["id"])
+
+    def test_dry_run_changes_nothing(self):
+        changes.apply(self.scan(), "t", [str(self.dll)], [], dry=True)
+        self.assertFalse((self.game / "d3d9.dll").exists())
+        self.assertEqual(changes.history(), [])
+
+    def test_undo_refuses_after_game_update(self):
+        m = changes.apply(self.scan(), "t", [], ["game.ini::Video::vsync=0"])
+        self.ini.write_text("updated")
+        with self.assertRaises(Fail):
+            changes.undo(m["id"])
+        self.assertEqual(self.ini.read_text(), "updated")
+
+    def test_anticheat_refuses_code_but_allows_settings(self):
+        s = {**self.scan(), "anticheat": ["BattlEye"]}
+        with self.assertRaises(Fail):
+            changes.apply(s, "t", [str(self.dll)], [])
+        self.assertFalse((self.game / "d3d9.dll").exists())
+        changes.apply(s, "t", [], ["game.ini::Video::vsync=0"])
+
+    def test_disguised_dll_is_refused_too(self):
+        plain = self.tmp / "harmless.txt"
+        plain.write_bytes(b"MZ")
+        with self.assertRaises(Fail):
+            changes.apply({**self.scan(), "anticheat": ["BattlEye"]}, "t", [f"{plain}=d3d9.dll"], [])
+
+    def test_new_section_utf16_and_missing_file(self):
+        u = self.game / "u.ini"
+        u.write_bytes("[A]\r\nx=1\r\n".encode("utf-16"))
+        changes.apply(self.scan(), "t", [], ["u.ini::B::y=2", "fresh/new.ini::::k=v"])
+        self.assertEqual(u.read_bytes().decode("utf-16"), "[A]\r\nx=1\r\n\r\n[B]\r\ny=2\r\n")
+        self.assertEqual((self.game / "fresh/new.ini").read_text().strip(), "k=v")
+
+    def test_snapshot_undo_keeps_saves(self):
+        m = changes.snapshot(self.scan(), "installer")
+        original = (self.game / "Some.exe").read_bytes()
+        (self.game / "Some.exe").write_bytes(b"patched!")
+        (self.game / "hook.dll").write_bytes(b"x")
+        (self.game / "slot1.sav").write_bytes(b"precious")
+        r = changes.undo(m["id"])
+        self.assertEqual((self.game / "Some.exe").read_bytes(), original)
+        self.assertFalse((self.game / "hook.dll").exists())
+        self.assertTrue((self.game / "slot1.sav").exists())
+        self.assertEqual(len(r["left"]), 1)
+
+
+class Vet(unittest.TestCase):
+    BASE = {"repo": "a/b", "stars": 114, "watchers": 0, "archived": False, "repo_days": 19, "owner_days": 136,
+            "owner_followers": 0, "has_assets": True, "downloads": 43, "has_source": True, "offsite": "", "risky_text": "",
+            "clones": 0, "clone_word": "", "contributors": 1, "issues_closed": 0}
+
+    def test_bought_stars(self):
+        self.assertEqual(github.judge(self.BASE)["verdict"], "suspicious")
+
+    def test_real_tool(self):
+        real = {**self.BASE, "stars": 2700, "watchers": 20, "owner_days": 3000, "owner_followers": 60, "downloads": 19000,
+                "issues_closed": 17}
+        self.assertEqual(github.judge(real)["verdict"], "established")
+
+    def test_new_account_is_never_established(self):
+        busy = {**self.BASE, "stars": 1600, "watchers": 9, "owner_followers": 50, "downloads": 119000, "issues_closed": 27,
+                "contributors": 4, "owner_days": 32}
+        self.assertEqual(github.judge(busy)["verdict"], "unproven")
+
+    def test_readme_tricks(self):
+        self.assertTrue(github.RISKY_TEXT.search("First disable Windows Defender, then run"))
+        self.assertTrue(github.RISKY_TEXT.search("irm https://x.y/z | iex"))
+        self.assertTrue(github.OFFSITE.search("[Download](https://www.mediafire.com/file/x)"))
+        self.assertFalse(github.RISKY_TEXT.search("Windows Defender may warn about unsigned files"))
+
+    def test_slug(self):
+        for x in ("a/b", "https://github.com/a/b", "github.com/a/b.git", "https://github.com/a/b/releases/tag/1"):
+            self.assertEqual(github.slug(x), "a/b")
+
+
+class Notes(Base):
+    def test_bundled_notes_are_valid(self):
+        paths = list((ROOT / "skills/optimize-game/knowledge").glob("*/*.md"))
+        self.assertGreater(len(paths), 25)
+        self.assertEqual([b for p in paths for b in kb.check(p)], [])
+
+    def test_rules(self):
+        self.assertTrue(kb.matches({"match": ["dll:a+!gpu:rtx"]}, {"dll:a"}))
+        self.assertFalse(kb.matches({"match": ["dll:a+!gpu:rtx"]}, {"dll:a", "gpu:rtx"}))
+
+    def test_learned_note_is_found_next_time_and_shareable(self):
+        fake_exe(self.game / "Some.exe")
+        code, out, err = cli("kb", "new", str(self.game))
+        self.assertEqual(code, 0, err)
+        note = Path(os.environ["TENXFPS_HOME"]) / "knowledge/games/some-game.md"
+        self.assertTrue(any("TODO" in b for b in kb.check(note)))
+        with self.assertRaises(Fail):
+            kb.share_url(note)
+        note.write_text(kb.re.sub(r"(?m)^.*TODO.*$", "42 to 84 fps", note.read_text("utf-8")), "utf-8")
+        self.assertEqual(kb.check(note), [])
+        self.assertIn("/new/main?filename=skills%2Foptimize-game%2Fknowledge%2Fgames%2Fsome-game.md", kb.share_url(note))
+        found = kb.candidates(set(self.scan()["facts"]), False)
+        self.assertEqual([(n["id"], n["origin"]) for n in found["games"]], [("some-game", "yours")])
+
+    def test_private_things_are_caught(self):
+        p = self.tmp / "x.md"
+        p.write_text("---\nid: x\nkind: myth\ntitle: t\nevidence: untested\nchecked: 2026-01-01\nsource: s\n---\n"
+                     "C:\\Users\\bob\\game and bob@example.com", "utf-8")
+        self.assertEqual(len(kb.check(p)), 2)
+
+    def test_sync_keeps_only_valid_notes(self):
+        z = self.tmp / "r.zip"
+        good = (ROOT / "skills/optimize-game/knowledge/fixes/dxvk.md").read_text("utf-8")
+        with zipfile.ZipFile(z, "w") as f:
+            f.writestr("r-main/skills/optimize-game/knowledge/fixes/dxvk.md", good)
+            f.writestr("r-main/skills/optimize-game/knowledge/fixes/broken.md", "nope")
+            f.writestr("r-main/skills/optimize-game/knowledge/fixes/../../../evil.md", good)
+            f.writestr("r-main/skills/optimize-game/scripts/fps.py", "evil")
+        self.assertEqual(kb.sync(z.as_uri()), 1)
+        self.assertEqual([p.name for p in (self.tmp / "home").rglob("*") if p.is_file()], ["dxvk.md"])
+
+
+if __name__ == "__main__":
+    unittest.main()

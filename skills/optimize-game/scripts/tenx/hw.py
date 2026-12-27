@@ -1,0 +1,128 @@
+"""The machine: hardware, and the Windows settings that quietly cost frames. Read-only."""
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+import sys
+
+PS = r"""
+$ErrorActionPreference='SilentlyContinue'
+$cpu=Get-CimInstance Win32_Processor | Select-Object -First 1
+$gpu=@(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{name=$_.Name;driver=$_.DriverVersion;driver_date=if($_.DriverDate){$_.DriverDate.ToString('yyyy-MM-dd')};hz=$_.CurrentRefreshRate;max_hz=$_.MaxRefreshRate;w=$_.CurrentHorizontalResolution;h=$_.CurrentVerticalResolution} })
+$ram=@(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { [ordered]@{gb=[math]::Round($_.Capacity/1GB);rated=$_.Speed;running=$_.ConfiguredClockSpeed;slot=$_.DeviceLocator;bank=$_.BankLabel} })
+$dg=Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard Win32_DeviceGuard
+$bat=Get-CimInstance Win32_Battery | Select-Object -First 1
+$hags=(Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\GraphicsDrivers').HwSchMode
+$gm=(Get-ItemProperty 'HKCU:\Software\Microsoft\GameBar').AutoGameModeEnabled
+$dvr=(Get-ItemProperty 'HKCU:\System\GameConfigStore').GameDVR_Enabled
+$bg=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR').HistoricalCaptureEnabled
+$plan=(powercfg /getactivescheme) -join ' '
+$os=Get-CimInstance Win32_OperatingSystem
+$top=@(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 6 | ForEach-Object { [ordered]@{name=$_.ProcessName;mb=[math]::Round($_.WorkingSet64/1MB)} })
+$over=@(Get-Process | Where-Object { $_.ProcessName -match '^(RTSS|MSIAfterburner|Discord|Overwolf|GameBar|NVIDIA Overlay|obs64|wallpaper64|wallpaper32|iCUE|ArmouryCrate.*)$' } | Select-Object -ExpandProperty ProcessName -Unique)
+[ordered]@{cpu=$cpu.Name.Trim();cores=$cpu.NumberOfCores;threads=$cpu.NumberOfLogicalProcessors;gpus=$gpu;ram=$ram;hvci=($dg.SecurityServicesRunning -contains 2);battery=[bool]$bat;on_ac=(-not $bat -or $bat.BatteryStatus -ne 1);hags=$hags;game_mode=$gm;background_recording=$bg;plan=$plan;os=$os.Caption;build=$os.BuildNumber;free_ram_gb=[math]::Round($os.FreePhysicalMemory/1MB,1);top=$top;overlays=$over} | ConvertTo-Json -Depth 4 -Compress
+"""
+NV = ["name", "memory.total", "memory.used", "driver_version", "pcie.link.width.current", "pcie.link.width.max",
+      "temperature.gpu"]
+
+
+def _run(cmd: list[str], timeout: int = 60) -> str:
+    try:
+        flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, encoding="utf-8", errors="replace",
+                           creationflags=flags, stdin=subprocess.DEVNULL)
+        return r.stdout if r.returncode == 0 else ""
+    except (OSError, subprocess.TimeoutExpired):
+        return ""
+
+
+def read() -> dict:
+    if sys.platform == "win32":
+        raw = _run(["powershell", "-NoProfile", "-NonInteractive", "-Command", PS])
+        hw = json.loads(raw) if raw.strip().startswith("{") else {"gpus": [], "ram": []}
+    else:
+        lspci = _run(["lspci"])
+        cpu = re.search(r"Model name:\s*(.+)", _run(["lscpu"]))
+        hw = {"cpu": cpu[1] if cpu else "unknown", "ram": [], "os": "Linux",
+              "gpus": [{"name": m} for m in re.findall(r"(?:VGA|3D|Display)[^:]*: (.+)", lspci)]}
+    if shutil.which("nvidia-smi"):
+        row = _run(["nvidia-smi", f"--query-gpu={','.join(NV)}", "--format=csv,noheader,nounits"], 20).splitlines()
+        if row:
+            hw["nvidia"] = dict(zip(NV, (x.strip() for x in row[0].split(","))))
+            bar = re.search(r"BAR1 Memory Usage\s+Total\s+: (\d+) MiB", _run(["nvidia-smi", "-q", "-d", "MEMORY"], 20))
+            if bar:
+                hw["nvidia"]["bar1_mb"] = int(bar[1])
+    hw["findings"] = findings(hw)
+    hw["facts"] = sorted(facts(hw))
+    return hw
+
+
+def facts(hw: dict) -> set[str]:
+    names = " ".join(g.get("name") or "" for g in hw["gpus"]).lower()
+    f = {f"gpu:{v}" for v, pat in (("nvidia", "nvidia|geforce"), ("amd", "amd|radeon"), ("intel", "intel"),
+                                   ("arc", r"\barc\b"), ("rtx", r"\brtx\b"), ("rtx50", r"rtx\s*50\d0"))
+         if re.search(pat, names)}
+    return f | {f"os:{'windows' if 'windows' in (hw.get('os') or '').lower() else 'linux'}",
+                "laptop:yes" if hw.get("battery") else "laptop:no"}
+
+
+def findings(hw: dict) -> list[dict]:
+    """Each: what, why it matters, how to change it, and what it costs. Nothing here is applied automatically."""
+    out = []
+
+    def add(level, what, do):
+        out.append({"level": level, "what": what, "do": do})
+    if hw.get("battery") and not hw.get("on_ac"):
+        add("fix", "Running on battery: laptop CPUs and GPUs are heavily power-limited.", "Plug in before testing anything.")
+    ram = [r for r in hw["ram"] if r.get("gb")]
+    if len(ram) == 1:
+        add("hardware", f"One memory stick ({ram[0]['gb']} GB): single-channel memory halves bandwidth and hurts CPU-bound "
+            "games and integrated graphics.", "Add a matching stick.")
+    if ram and all(r.get("running") and r.get("rated") for r in ram):
+        r = ram[0]
+        if r["running"] < r["rated"] * 0.9:
+            add("fix", f"Memory runs at {r['running']} MT/s but is rated for {r['rated']}.",
+                "Turn on XMP/EXPO in the BIOS, if the CPU and board support that speed.")
+    for g in hw["gpus"]:
+        if g.get("hz") and g.get("max_hz") and g["hz"] < g["max_hz"] * 0.9:
+            add("check", f"Display on {g['name']} runs at {g['hz']} Hz; the adapter reports up to {g['max_hz']} Hz.",
+                "Settings > System > Display > Advanced display. Ignore if the monitor itself tops out here.")
+    if hw.get("hvci"):
+        add("tradeoff", "Memory integrity (HVCI) is on. Microsoft lists turning it off as a gaming performance option.",
+            "Usually leave it on: it is a security feature, and some anti-cheats require it. The user decides, never the agent.")
+    if hw.get("background_recording") == 1:
+        add("fix", "Background game recording is on: it encodes video the whole time you play.",
+            "Settings > Gaming > Captures > Record what happened: off.")
+    if hw.get("game_mode") == 0:
+        add("fix", "Game Mode is off.", "Settings > Gaming > Game Mode: on.")
+    if "power saver" in (hw.get("plan") or "").lower():
+        add("fix", "The Power saver plan is active.", "Switch to Balanced or High performance.")
+    nv = hw.get("nvidia") or {}
+    try:
+        total = int(nv.get("memory.total", 0))
+        used = int(nv.get("memory.used", 0))
+        if nv.get("bar1_mb") and nv["bar1_mb"] <= 256 < total:
+            add("fix", "Resizable BAR is off (256 MB window).", "Enable Above 4G Decoding and Resizable BAR in the BIOS.")
+        if total and used / total > 0.35:
+            add("fix", f"{used} of {total} MB of video memory is already in use before the game starts.",
+                "Close browsers, wallpaper engines and local AI models first, then test again.")
+        w, wmax = int(nv.get("pcie.link.width.current", 0)), int(nv.get("pcie.link.width.max", 0))
+        if w and wmax and w < wmax:
+            add("check", f"GPU link is x{w} of x{wmax}.", "Desktop: check the slot. Laptop: often normal, or idle power saving.")
+    except ValueError:
+        pass
+    names = [g.get("name") or "" for g in hw["gpus"]]
+    if any("nvidia" in n.lower() or "radeon rx" in n.lower() for n in names) and any(
+            re.search(r"iris|uhd|intel.*graphics|radeon\(tm\) graphics", n, re.I) for n in names):
+        add("check", "Two GPUs. Old games often start on the weak integrated one, and frames may be copied through it.",
+            "Settings > Display > Graphics: add the game's exe, set High performance. If the laptop has a MUX switch "
+            "or an external display port wired to the GPU, use it.")
+    if (hw.get("free_ram_gb") or 99) < 4:
+        add("fix", f"Only {hw['free_ram_gb']} GB of memory is free.",
+            "Biggest users: " + ", ".join(f"{t['name']} {t['mb']} MB" for t in hw.get("top", [])[:4]) + ".")
+    if hw.get("overlays"):
+        add("check", "Overlays or background tools running: " + ", ".join(hw["overlays"]) + ".",
+            "Test once with them closed. Keep them if the numbers do not move.")
+    return out

@@ -1,0 +1,9 @@
+# 10xfps
+
+To optimize a game, read and follow `skills/optimize-game/SKILL.md`. The CLI is `skills/optimize-game/scripts/fps.py`.
+
+## Working on this repo
+- Everything the skill needs stays inside `skills/optimize-game/`, so skill-only installs work. Standard library only.
+- Tests: `python -m unittest discover tests`. Notes: `python skills/optimize-game/scripts/fps.py kb check`.
+- Notes state where a number comes from. Never write `evidence: measured` for something nobody measured with 3+ runs per side.
+- The rules on anti-cheat, vetting and undo are the product. Do not add a way around them.

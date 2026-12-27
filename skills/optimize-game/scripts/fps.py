@@ -1,0 +1,286 @@
+#!/usr/bin/env python3
+"""fps: the 10xfps command line. Python 3.10+, no packages needed. Every command takes --json."""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+if sys.version_info < (3, 10):
+    sys.exit("10xfps needs Python 3.10 or newer.")
+
+from tenx import Fail, __version__, bench, changes, games, github, goal, hw, kb, scan  # noqa: E402
+
+ME = f'python "{Path(__file__).resolve()}"'
+
+
+def show_fix(n: dict) -> str:
+    return (f"  {n['id']}: {n['title']}\n      win {n['win']} on {'/'.join(n['bottleneck']) if isinstance(n['bottleneck'], list) else n['bottleneck']}"
+            f" | risk {n['risk']} | {n['evidence']} | picture {n['visuals']} | matched {n['matched']}")
+
+
+def slim(found: dict) -> dict:
+    return {k: [{x: v for x, v in n.items() if x != "body"} for n in ns] for k, ns in found.items()}
+
+
+def do_games(a):
+    data = games.installed()
+    return data, "\n".join(f"{g['name']}  [{g['store']}{' ' + g['appid'] if g['appid'] else ''}]  {g['path']}"
+                           for g in data) or "No games found. Pass a folder to `fps scan`."
+
+
+def do_scan(a):
+    s = scan.scan(games.find(a.game))
+    h = hw.read()
+    found = kb.candidates(set(s["facts"]) | set(h["facts"]), bool(s["anticheat"]))
+    show = {k: v for k, v in s.items() if k != "facts"} | {"notes": slim(found)}
+    if a.facts:
+        show["facts"] = s["facts"] + h["facts"]
+    L = [f"{s['name']}  ({s['size_gb']} GB, {s['store']}{' ' + s['appid'] if s['appid'] else ''})", f"  exe         {s['exe']}",
+         f"  engine      {s['engine'] or 'unknown'} {s['engine_detail']}".rstrip(), f"  bits        {s['bits']}",
+         f"  graphics    {', '.join(s['apis']) or 'not linked directly'}"
+         + (f"  (may also load {', '.join(s['apis_possible'])})" if s["apis_possible"] else "")]
+    for key, label in (("upscalers", "upscalers"), ("physx", "physx")):
+        if s[key]:
+            L.append(f"  {label:<11} " + ", ".join(f"{k} {v}" for k, v in s[key].items()))
+    L.append(f"  anti-cheat  {', '.join(s['anticheat']) or 'none found in the files (ask if it is played online)'}")
+    L += [f"  ! {w}" for w in s["warnings"]]
+    if found["games"]:
+        L += ["", "Notes on this game (read first: fps kb show <id>)"] + [f"  {n['id']}: {n['title']} ({n['evidence']}, {n['origin']})" for n in found["games"]]
+    if found["fixes"]:
+        L += ["", "Known fixes that match"] + [show_fix(n) for n in found["fixes"]]
+    if found["blocked"]:
+        L += ["", "Blocked, because they load code into a game with anti-cheat: " + ", ".join(n["id"] for n in found["blocked"])]
+    if found["myths"]:
+        L += ["", "Do not be fooled by: " + "; ".join(n["title"] for n in found["myths"])]
+    L += ["", f"  {s['links']['pcgamingwiki']}"]
+    return show, "\n".join(L)
+
+
+def do_hw(a):
+    h = hw.read()
+    L = [f"{h.get('cpu')}  ({h.get('cores')} cores, {h.get('threads')} threads)"]
+    L += [f"{g['name']}  driver {g.get('driver')} ({g.get('driver_date')})" for g in h["gpus"]]
+    L += [f"[{f['level']}] {f['what']}\n    {f['do']}" for f in h["findings"]] or ["Nothing stands out."]
+    return h, "\n".join(L)
+
+
+def do_goal(a):
+    s = scan.scan(games.find(a.game))
+    h = hw.read()
+    found = kb.candidates(set(s["facts"]) | set(h["facts"]), bool(s["anticheat"]))
+    limit = None
+    try:
+        kinds = [r.get("limit") for r in bench.read(s["name"], "baseline")["runs"]]
+        limit = bench.LIMITS.get(max(set(kinds), key=kinds.count))
+    except Fail:
+        pass
+    text = goal.brief(s, h, found, a.complaint, a.times, limit, ME)
+    return {"brief": text}, text
+
+
+def do_bench(a):
+    if a.what == "setup":
+        p = bench.presentmon()
+        return {"presentmon": str(p)}, f"PresentMon is ready: {p}\n\n{bench.ACCESS_HELP}"
+    g = games.find(a.game)
+    if a.what == "compare":
+        r = bench.compare(g["name"], a.before, a.after)
+        L = [f"{r['game']}: {r['before']} -> {r['after']}  ({r['runs'][0]} and {r['runs'][1]} runs, scene: {r['scene'] or 'not named'})", "",
+             "| | Before | After | Change | Verdict |", "|---|---|---|---|---|"]
+        L += [f"| {x['metric']} | {x['before']} | {x['after']} | {x['change']:+.0%} | {x['verdict']} |" for x in r["rows"]]
+        L += ["", f"Limit: {', '.join(r['limit_before']) or 'unknown'} -> {', '.join(r['limit_after']) or 'unknown'}"] + r["notes"]
+        return r, "\n".join(L)
+    out = []
+    if a.what == "import":
+        for f in a.files:
+            m = bench.load(Path(f), a.process)
+            bench.save(g["name"], a.label, m, a.scene)
+            out.append(m)
+    else:
+        exe = a.process or Path(scan.scan(g)["exe"] or "").name
+        if not exe:
+            raise Fail("No game exe found. Pass --process name.exe")
+        tmp = bench.runs_dir(g["name"]) / "raw"
+        tmp.mkdir(exist_ok=True)
+        for i in range(a.runs):
+            print(f"Run {i + 1} of {a.runs}: play the scene. Recording {a.seconds} s of {exe} in {a.delay} s...",
+                  file=sys.stderr, flush=True)
+            csv = tmp / f"{a.label}-{len(list(tmp.glob(a.label + '-*.csv'))) + 1}.csv"
+            bench.capture(exe, a.seconds, a.delay, csv)
+            m = bench.load(csv, exe)
+            bench.save(g["name"], a.label, m, a.scene)
+            out.append(m)
+    L = [f"run {i + 1}: {m['avg_fps']} fps, 1% low {m['low1_fps']}, 0.1% low {m['low01_fps']}, "
+         f"{m['hitches_per_min']} hitches/min" for i, m in enumerate(out)]
+    limits = {m["limit"] for m in out if m.get("limit")}
+    return out, "\n".join(L + [bench.LIMITS[x] for x in sorted(limits)])
+
+
+def do_apply(a):
+    s = scan.scan(games.find(a.game))
+    m = changes.apply(s, a.name, a.put, a.ini, a.dry_run, a.anticheat_is_off)
+    if a.dry_run:
+        return m, "Would change:\n" + "\n".join(f"  {'replace' if f['exists'] else 'create '} {f['path']}" for f in m["files"])
+    return m, "Changed:\n" + "\n".join(f"  {f['path']}" for f in m["files"]) + f"\nUndo with: {ME} undo {m['id']}"
+
+
+def do_snapshot(a):
+    m = changes.snapshot(scan.scan(games.find(a.game)), a.name)
+    return {"id": m["id"], "files": len(m["listing"])}, (
+        f"Remembered {len(m['listing'])} files. Run the installer now.\nSee what it did: {ME} changes {m['id']}\nUndo: {ME} undo {m['id']}")
+
+
+def do_changes(a):
+    hist = [m for m in changes.history() if not a.id or a.id in m["id"]]
+    if a.id and len(hist) == 1 and hist[0]["kind"] == "snapshot":
+        d = changes.diff(hist[0])
+        return d, "\n".join(f"{k}: {', '.join(v) or 'nothing'}" for k, v in d.items())
+    data = [{k: v for k, v in m.items() if k != "listing"} for m in hist]
+    return data, "\n".join(f"{'undone ' if m['undone'] else 'active '} {m['id']}  {m['game']}: {m['name']}" for m in hist) or "No changes made."
+
+
+def do_undo(a):
+    r = changes.undo(a.id, a.force)
+    return r, "\n".join([f"Undone: {r['id']}"] + [f"  restored {x}" for x in r["restored"]] + [f"  left: {x}" for x in r["left"]])
+
+
+def do_vet(a):
+    v = github.vet(a.repo)
+    return v, "\n".join([f"{v['repo']}: {v['verdict'].upper()} (score {v['score']}, lower is better)"]
+                        + [f"  - {x}" for x in v["against"]] + [f"  + {x}" for x in v["for"]]
+                        + ["This is a smell test, not a virus scan. Read what the tool does before running it."])
+
+
+def do_get(a):
+    r = github.get(a.repo, a.file, a.accept_unproven)
+    return r, (f"{r['vet']['repo']} {r['version']} ({r['vet']['verdict']})\n  {r['file']}\n  sha256 {r['sha256']}"
+               + (" (matches GitHub)" if r["checked_against_github"] else " (GitHub gives no checksum for this file)")
+               + (f"\n  extracted to {r['extracted']}" if r["extracted"] else "\n  not extracted: open it with 7-Zip"))
+
+
+def do_radar(a):
+    r = github.radar(kb.load(), a.discover, a.days)
+    L = ["## Newer than the note"] + [f"- **{u['id']}** {u['seen']} -> {u['latest']} ({u['date']}) https://github.com/{u['repo']}/releases" for u in r["updates"]]
+    L += [] if r["updates"] else ["Every tool is at the version its note describes."]
+    if a.discover:
+        L += ["", "## New repos worth a look"] + [f"- [{n['repo']}](https://github.com/{n['repo']}) {n['stars']} stars, {n['verdict']}: {n['about']}" for n in r["new"]]
+        L += ["", f"{r['hidden']} more were hidden because they fail the trust check."]
+    return r, "\n".join(L)
+
+
+def do_kb(a):
+    if a.what == "search":
+        hits = kb.search(" ".join(a.args))
+        return [{k: v for k, v in n.items() if k != "body"} for n in hits], "\n".join(
+            f"{n['id']}  [{n['kind']}, {n['evidence']}, {n['origin']}]  {n['title']}" for n in hits[:15]) or "Nothing yet."
+    if a.what == "show":
+        n = next((n for n in kb.load() if n["id"] == (a.args or [""])[0]), None)
+        if not n:
+            raise Fail("No such note. Try `fps kb search`.")
+        return n, Path(n["path"]).read_text("utf-8")
+    if a.what == "new":
+        s = scan.scan(games.find(" ".join(a.args)))
+        table = ""
+        if a.compare:
+            _, table = do_bench(argparse.Namespace(what="compare", game=s["path"], before=a.compare[0], after=a.compare[1]))
+        p = kb.new(s, hw.read(), table)
+        return {"path": str(p)}, f"Fill in every TODO: {p}\nThen: {ME} kb check \"{p}\""
+    if a.what == "check":
+        paths = [Path(x) for x in a.args] or sorted((kb.SKILL_DIR / "knowledge").glob("*/*.md"))
+        bad = [b for p in paths for b in kb.check(p)]
+        if bad:
+            raise Fail("\n".join(bad))
+        return {"checked": len(paths)}, f"{len(paths)} notes are fine."
+    if a.what == "share":
+        url = kb.share_url(Path(a.args[0]))
+        return {"url": url}, f"Show the user the note, then this link. They read it and click; nothing is sent before that:\n{url}"
+    n = kb.sync()
+    return {"synced": n}, f"{n} notes synced."
+
+
+def main(argv=None) -> int:
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    p = argparse.ArgumentParser(prog="fps", description=__doc__)
+    p.add_argument("--version", action="version", version=__version__)
+    common = argparse.ArgumentParser(add_help=False)
+    common.add_argument("--json", action="store_true", help="machine-readable output")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    def cmd(name, fn, text):
+        c = sub.add_parser(name, help=text, description=text, parents=[common])
+        c.set_defaults(fn=fn)
+        return c
+    cmd("games", do_games, "list installed games (Steam, Epic, GOG, Ubisoft, Xbox)")
+    c = cmd("scan", do_scan, "what a game is made of, and which known fixes match it")
+    c.add_argument("game", help="name, folder or exe")
+    c.add_argument("--facts", action="store_true", help="also list every fact notes can match on")
+    cmd("hw", do_hw, "this PC, and what is quietly costing frames (read-only)")
+    c = cmd("goal", do_goal, 'turn "optimize my game" into the brief to work from')
+    c.add_argument("game")
+    c.add_argument("--complaint", help="what the user said is wrong, in their words")
+    c.add_argument("--times", default="10x")
+    c = cmd("bench", do_bench, "record frame times and compare them honestly")
+    b = c.add_subparsers(dest="what", required=True)
+    b.add_parser("setup", parents=[common], help="download PresentMon and explain the one-time permission")
+    for name in ("run", "import"):
+        x = b.add_parser(name, parents=[common])
+        x.add_argument("game")
+        if name == "import":
+            x.add_argument("files", nargs="+", help="PresentMon, CapFrameX or MangoHud CSV files")
+        else:
+            x.add_argument("--runs", type=int, default=3)
+            x.add_argument("--seconds", type=int, default=60)
+            x.add_argument("--delay", type=int, default=5)
+        x.add_argument("--label", required=True, help="baseline, dxvk, ...")
+        x.add_argument("--scene", help="the exact spot, so it can be repeated")
+        x.add_argument("--process", help="exe name, if the scan picked the wrong one")
+    x = b.add_parser("compare", parents=[common])
+    x.add_argument("game")
+    x.add_argument("before")
+    x.add_argument("after")
+    c = cmd("apply", do_apply, "change files, with a backup and an undo")
+    c.add_argument("game")
+    c.add_argument("--name", required=True)
+    c.add_argument("--put", action="append", default=[], metavar="SRC[=DEST]", help="copy a file in; DEST is relative to the exe's folder")
+    c.add_argument("--ini", action="append", default=[], metavar="FILE::SECTION::KEY=VALUE")
+    c.add_argument("--dry-run", action="store_true")
+    c.add_argument("--anticheat-is-off", action="store_true",
+                   help="only when the user confirmed they start the game offline with anti-cheat disabled")
+    c = cmd("snapshot", do_snapshot, "remember a game folder before running someone else's installer")
+    c.add_argument("game")
+    c.add_argument("--name", required=True)
+    c = cmd("changes", do_changes, "everything this tool changed")
+    c.add_argument("id", nargs="?")
+    c = cmd("undo", do_undo, "put files back")
+    c.add_argument("id")
+    c.add_argument("--force", action="store_true")
+    c = cmd("vet", do_vet, "does this GitHub repo look real?")
+    c.add_argument("repo")
+    c = cmd("get", do_get, "vet a repo, download one release file, verify its checksum")
+    c.add_argument("repo")
+    c.add_argument("file", help="file name or pattern, e.g. '*windows.zip'")
+    c.add_argument("--accept-unproven", action="store_true", help="only after the user said yes")
+    c = cmd("radar", do_radar, "newer versions of known fixes, and new fixes nobody has written up yet")
+    c.add_argument("--discover", action="store_true")
+    c.add_argument("--days", type=int, default=90)
+    c = cmd("kb", do_kb, "the knowledge base: search, show, new, check, share, sync")
+    c.add_argument("what", choices=["search", "show", "new", "check", "share", "sync"])
+    c.add_argument("args", nargs="*")
+    c.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="for `new`: put this comparison in the note")
+    a = p.parse_args(argv)
+    try:
+        data, text = a.fn(a)
+    except Fail as e:
+        print(json.dumps({"error": str(e)}) if a.json else f"error: {e}", file=sys.stdout if a.json else sys.stderr)
+        return 1
+    print(json.dumps(data, indent=1, ensure_ascii=False) if a.json else text)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
