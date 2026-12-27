@@ -22,6 +22,8 @@ this mistake is an agent that optimized cold launch when the user had complained
 - {facts}
 - Machine: {machine}
 - Limit: {limit}
+- Benchmark: {benchmark}
+- Frame cap: {cap}
 
 ## Scoreboard
 1. `fps bench run {arg} --label baseline --runs 3 --scene "<the exact spot>"` after one throwaway warm-up lap.
@@ -67,7 +69,8 @@ UPPER_CAREFUL = """\
 5. **There is no rung 5.** Patching this game risks the account. Report what is left to its developer instead."""
 
 
-def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, limit: str | None, fps: str) -> str:
+def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, limit: str | None, fps: str,
+          wiki: dict | None = None) -> str:
     arg = '"' + (scan["path"] if scan["store"] == "folder" else re.sub("[™®©]", "", scan["name"])) + '"'
     ac = ", ".join(scan["anticheat"])
     facts = [f"{scan['name']}: {scan['engine'] or 'unknown engine'} {scan['engine_detail']}".strip(),
@@ -81,7 +84,24 @@ def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, 
         fixes += f". {len(found['blocked'])} more are blocked by anti-cheat; leave them alone"
     problems = [f["what"].split(":")[0].rstrip(".") for f in hw["findings"] if f["level"] == "fix"]
     proof = next((f"It has been done here before: {n['proof']}" for n in found["games"] + top if n.get("proof")), "")
-    return BRIEF.format(
+    w = wiki or {}
+    built_in, files = w.get("benchmark"), scan.get("benchmark_files")
+    benchmark = (f"the game has one. {built_in['how'] or 'Where: look in its graphics menu.'} {built_in['notes']}".strip()
+                 if built_in else f"there is one in its folder: {', '.join(files)}" if files else
+                 "none known. Use a fixed save and a fixed path.")
+    if built_in or files:
+        benchmark += " Use it for the numbers, and check the user's own bad spot as well: benchmarks are often lighter."
+    c = w.get("cap")
+    found_keys = "; ".join(dict.fromkeys(f"{x['key']}={x['value']}" for x in scan.get("cap_settings", [])[:6]))
+    cap = "not known. If the frame rate sits on one number, ask the user about it."
+    if c and c["capped"]:
+        notes = " ".join(filter(None, (c[k]["notes"] for k in ("60 fps", "120 fps"))))
+        cap = f"yes, or trouble above 60. {notes[:400]} **Ask the user** whether to lift it, and tell them this (note `beat-the-cap`)."
+    elif c:
+        cap = "the game itself has none known. V-Sync, the driver or the monitor can still cap it."
+    if found_keys:
+        cap += f" In its config files: {found_keys}."
+    return BRIEF.format(benchmark=benchmark, cap=cap,
         name=scan["name"], times=times, permission=CAREFUL.format(ac=ac) if ac else BOLD,
         upper_rungs=UPPER_CAREFUL if ac else UPPER, proof=proof + "\n" if proof else "", arg=arg, fps=fps,
         complaint=complaint or "Not given. Ask one question: where does it feel worst (place, moment, or first minutes)?",

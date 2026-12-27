@@ -19,4 +19,5 @@ frame times, lower temperatures (on laptops: less throttling later) and shorter 
 - Set it from the measured **1% low**, not the average.
 - With G-Sync/FreeSync: a few fps below the display's maximum. Without: a clean divisor of the refresh rate.
 - Use the game's own limiter if it has one, otherwise the driver's. Both are fine with anti-cheat.
+- The opposite problem, a cap that is in the way: `beat-the-cap`.
 - Remove every cap before running `fps bench`. It reports `cap-or-wait` when one is in the way.

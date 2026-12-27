@@ -189,8 +189,12 @@ def extract(path: Path) -> str | None:
     if out.exists():
         shutil.rmtree(out)
     if zipfile.is_zipfile(path) and path.suffix.lower() == ".zip":
-        with zipfile.ZipFile(path) as z:
-            z.extractall(out)
+        try:
+            with zipfile.ZipFile(path) as z:
+                z.extractall(out)
+        except NotImplementedError:  # Deflate64 and friends: the file is fine, Python cannot open it
+            shutil.rmtree(out, ignore_errors=True)
+            return None
     elif path.name.endswith((".tar.gz", ".tgz", ".tar.xz")):
         with tarfile.open(path) as t:
             t.extractall(out, filter="data")

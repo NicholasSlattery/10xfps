@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import Fail, home
+from . import Fail, caps, home
 
 PRESENTMON = {
     "url": "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe",
@@ -121,6 +121,9 @@ def metrics(ft: list[float], gpu=None, cpu=None) -> dict:
         out["gpu_busy"] = round(min(gs, 1), 2)
         out["cpu_busy"] = round(min(cs, 1), 2) if cs is not None else None
         out["limit"] = ("gpu" if gs >= 0.9 else "unknown" if cs is None else "cpu" if cs >= 0.85 else "cap-or-wait")
+    out["cap"] = caps.detect(ft, out.get("limit"))
+    if out["cap"]:  # a limiter inside the game looks like CPU work, so the steady rate decides
+        out["limit"] = "cap-or-wait"
     return out
 
 
@@ -187,6 +190,10 @@ def compare(game: str, before: str, after: str) -> dict:
     la, lb = ({r.get("limit") for r in x["runs"]} - {None} for x in (a, b))
     if "cap-or-wait" in la | lb:
         notes.append("At least one run was held back by a cap or wait. Lift it and record again.")
+    capped = {r["cap"] for x in (a, b) for r in x["runs"] if r.get("cap")}
+    if capped:
+        notes.append(f"Capped at {', '.join(str(c) for c in sorted(capped))} fps: average fps says nothing here. "
+                     "Ask the user about the cap (fps kb show beat-the-cap).")
     if any(r.get("generated_frames_ignored") for x in (a, b) for r in x["runs"]):
         notes.append("Generated frames were left out: these are frames the game really rendered.")
     return {"game": game, "scene": a.get("scene"), "before": before, "after": after, "runs": [len(a["runs"]), len(b["runs"])],

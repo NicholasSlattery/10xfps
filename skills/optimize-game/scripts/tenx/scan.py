@@ -6,7 +6,7 @@ import os
 import re
 from pathlib import Path
 
-from . import pe
+from . import caps, pe
 
 NOT_MAIN = re.compile(r"crash|unins|setup|install|redist|vc_?redist|dxsetup|launcher|report|helper|easyanticheat|"
                       r"battleye|beservice|dotnet|directx|cleanup|updater|elevate|testapp|editor|benchmark|"
@@ -164,6 +164,9 @@ def scan(game: dict) -> dict:
     if out["injected"]:
         out["warnings"].append("Already has " + ", ".join(out["injected"]) + " next to the exe: a wrapper or mod may "
                                "be installed. Identify it before adding another.")
+    out["benchmark_files"] = sorted(files.real[f] for f in files if f.endswith((".exe", ".bat"))
+                                    and "benchmark" in Path(f).name)[:5]
+    out["cap_settings"] = caps.settings(game["name"], root, files)
     out["links"] = {"pcgamingwiki": f"https://www.pcgamingwiki.com/api/appid.php?appid={game['appid']}"
                     if game.get("appid") else "https://www.pcgamingwiki.com/w/index.php?search="
                     + re.sub(r"\W+", "+", game["name"])}

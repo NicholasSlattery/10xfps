@@ -57,7 +57,9 @@ Then just talk:
 3. **Aim absurdly high.** "Optimize my game" becomes a brief like this one:
    > *Make it 10x faster. The target is deliberately absurd. Do not negotiate it down. Work as if a 10x win is hidden in
    > this game and nobody has told you where.*
-4. **Measure.** Your complaint, in your scene, before anything changes. Is it the CPU, the GPU, or a cap?
+4. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
+   complained about. Is it the CPU, the GPU, or a cap?
+   Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
 5. **Climb.** PC settings, known fixes, game settings, a new graphics layer, a home-made engine patch, a new engine.
 6. **Shrink.** Keep the smallest set of changes that holds the win.
 7. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
@@ -73,6 +75,10 @@ Because FPS advice is full of placebo. Popular Unreal "stutter fix" files report
 [did nothing when Digital Foundry tested them](https://en.gamegpu.com/news/igry/mod-dlya-uskoreniya-igr-na-ue5-okazalsya-bespoleznym-digital-foundry-razoblachila-ini-nastrojki-p40l0x):
 the second run was smoother because the shaders were already compiled. So here a win needs a warm-up lap, three runs on each side, and
 **every** run after the change beating **every** run before it. Generated frames do not count.
+
+"Looks the same" gets the same treatment. `fps look` compares screenshots with [Butteraugli](https://github.com/libjxl/libjxl),
+which scores what a person can see. Moving the camera by one pixel scores worse than rendering at half resolution, so it first
+measures how much two *unchanged* screenshots differ, and says "cannot tell" when that drowns the answer.
 
 ## A real scan
 
@@ -131,8 +137,10 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | | |
 |---|---|
 | `games` `scan` `hw` | what is installed, what it is made of, what your PC is doing wrong |
+| `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
 | `goal` | turns "optimize it" into the brief |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
+| `look` | does it still look the same? Butteraugli on screenshots, with a heatmap |
 | `apply` `snapshot` `changes` `undo` | change files and take it back |
 | `vet` `get` | check a repo; download one release file with its checksum verified |
 | `radar` | newer versions, and fixes nobody has written up |
@@ -145,7 +153,7 @@ Live capture needs a one-time Windows permission; `bench setup` explains it.
 **Will I really get 10x?** Usually not. The big numbers come from games with one broken bottleneck. In a modern game limited by the
 graphics card, expect smaller wins and fewer hitches. You get the real number either way.
 
-**What does it send anywhere?** It talks to GitHub to vet, download and sync. Notes leave your PC only when you click the share link, and
+**What does it send anywhere?** It talks to GitHub to vet, download and sync, and asks PCGamingWiki about the game by name or Steam number. Notes leave your PC only when you click the share link, and
 `kb check` stops user names, folders, emails and Steam IDs first.
 
 **Is it related to the tools it installs?** No. All credit goes to their authors. Star them too.

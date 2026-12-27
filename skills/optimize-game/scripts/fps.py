@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import Fail, __version__, bench, changes, games, github, goal, hw, kb, scan  # noqa: E402
+from tenx import Fail, __version__, bench, caps, changes, games, github, goal, hw, kb, look, scan, wiki  # noqa: E402
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -23,6 +23,14 @@ def show_fix(n: dict) -> str:
 
 def slim(found: dict) -> dict:
     return {k: [{x: v for x, v in n.items() if x != "body"} for n in ns] for k, ns in found.items()}
+
+
+def ask_wiki(name, appid):
+    """PCGamingWiki is a bonus: without network everything else still works."""
+    try:
+        return wiki.look(name, appid)
+    except Fail:
+        return None
 
 
 def do_games(a):
@@ -46,6 +54,10 @@ def do_scan(a):
         if s[key]:
             L.append(f"  {label:<11} " + ", ".join(f"{k} {v}" for k, v in s[key].items()))
     L.append(f"  anti-cheat  {', '.join(s['anticheat']) or 'none found in the files (ask if it is played online)'}")
+    if s["benchmark_files"]:
+        L.append(f"  benchmark   {', '.join(s['benchmark_files'])}")
+    if s["cap_settings"]:
+        L.append("  cap/v-sync  " + "; ".join(dict.fromkeys(f"{c['key']}={c['value']} ({Path(c['file']).name})" for c in s["cap_settings"][:6])))
     L += [f"  ! {w}" for w in s["warnings"]]
     if found["games"]:
         L += ["", "Notes on this game (read first: fps kb show <id>)"] + [f"  {n['id']}: {n['title']} ({n['evidence']}, {n['origin']})" for n in found["games"]]
@@ -55,7 +67,7 @@ def do_scan(a):
         L += ["", "Blocked, because they load code into a game with anti-cheat: " + ", ".join(n["id"] for n in found["blocked"])]
     if found["myths"]:
         L += ["", "Do not be fooled by: " + "; ".join(n["title"] for n in found["myths"])]
-    L += ["", f"  {s['links']['pcgamingwiki']}"]
+    L += ["", "Built-in benchmark and frame cap: fps wiki \"<game>\"", f"  {s['links']['pcgamingwiki']}"]
     return show, "\n".join(L)
 
 
@@ -77,8 +89,26 @@ def do_goal(a):
         limit = bench.LIMITS.get(max(set(kinds), key=kinds.count))
     except Fail:
         pass
-    text = goal.brief(s, h, found, a.complaint, a.times, limit, ME)
+    text = goal.brief(s, h, found, a.complaint, a.times, limit, ME, ask_wiki(s["name"], s["appid"]))
     return {"brief": text}, text
+
+
+def do_wiki(a):
+    try:
+        g = games.find(a.game)
+    except Fail:  # not installed is fine here
+        g = {"name": a.game, "appid": None}
+    w = wiki.look(g["name"], g.get("appid"))
+    return w, f"{w['title'] or g['name']}\n" + wiki.describe(w)
+
+
+def do_look(a):
+    r = look.compare([Path(p) for p in a.before], [Path(p) for p in a.after])
+
+    def line(xs):
+        return ", ".join(f"{n:.2f} (worst spot {p:.1f})" for p, n in xs)
+    return r, "\n".join([f"Picture: {r['verdict'].upper()}. {r['why']}", f"  unchanged shots against each other: {line(r['noise'])}",
+                         f"  before against after:               {line(r['change'])}", f"  heatmap: {r['heatmap']}"] + r["notes"])
 
 
 def do_bench(a):
@@ -116,7 +146,11 @@ def do_bench(a):
     L = [f"run {i + 1}: {m['avg_fps']} fps, 1% low {m['low1_fps']}, 0.1% low {m['low01_fps']}, "
          f"{m['hitches_per_min']} hitches/min" for i, m in enumerate(out)]
     limits = {m["limit"] for m in out if m.get("limit")}
-    return out, "\n".join(L + [bench.LIMITS[x] for x in sorted(limits)])
+    L += [bench.LIMITS[x] for x in sorted(limits)]
+    held = next((m for m in out if m.get("cap")), None)
+    if held:
+        L += ["", caps.question(held["cap"], held.get("gpu_busy"), ask_wiki(g["name"], g.get("appid")))]
+    return out, "\n".join(L)
 
 
 def do_apply(a):
@@ -243,6 +277,11 @@ def main(argv=None) -> int:
     x.add_argument("game")
     x.add_argument("before")
     x.add_argument("after")
+    c = cmd("wiki", do_wiki, "ask PCGamingWiki: built-in benchmark, frame cap, how to lift it and what breaks")
+    c.add_argument("game")
+    c = cmd("look", do_look, "does it still look the same? Butteraugli on screenshots")
+    c.add_argument("--before", nargs="+", required=True, help="two or more shots of the unchanged game, same spot")
+    c.add_argument("--after", nargs="+", required=True, help="one or more shots with the change")
     c = cmd("apply", do_apply, "change files, with a backup and an undo")
     c.add_argument("game")
     c.add_argument("--name", required=True)

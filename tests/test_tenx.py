@@ -10,11 +10,12 @@ import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, changes, games, github, goal, kb, pe, scan  # noqa: E402
+from tenx import Fail, bench, caps, changes, games, github, goal, kb, look, pe, scan, wiki  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -55,6 +56,9 @@ class Base(unittest.TestCase):
         os.environ["TENXFPS_HOME"] = str(self.tmp / "home")
         self.addCleanup(os.environ.pop, "TENXFPS_HOME")
         self.game = self.tmp / "Some Game"
+        offline = mock.patch.object(wiki, "_open", side_effect=Fail("offline"))
+        offline.start()
+        self.addCleanup(offline.stop)
 
     def scan(self, **kw):
         return scan.scan({"name": "Some Game", "path": str(self.game), "store": "folder", "appid": None, **kw})
@@ -189,6 +193,114 @@ class Bench(Base):
         self.assertEqual(json.loads(out)["rows"][0]["verdict"], "better")
         self.assertEqual(code, 0)
         self.assertEqual(cli("bench", "import", str(self.game), files[0], "--label", "fix", "--scene", "other")[0], 1)
+
+
+class Caps(Base):
+    def frames(self, ms, wobble, n=2000):
+        r = random.Random(1)
+        return [max(1, r.gauss(ms, wobble)) for _ in range(n)]
+
+    def test_steady_60_with_a_bored_gpu_is_a_cap(self):
+        ft = self.frames(16.67, 0.2)
+        m = bench.metrics(ft, [7.0] * len(ft), [15.9] * len(ft))
+        self.assertEqual((m["cap"], m["limit"]), (60, "cap-or-wait"))  # although the CPU looks busy
+        q = caps.question(m["cap"], m["gpu_busy"], {"cap": {"60 fps": {"notes": ""}, "120 fps": {"notes": "Cars break."}}})
+        self.assertIn("ASK THE USER", q)
+        self.assertIn("about 143 fps", q)
+        self.assertIn("Cars break.", q)
+
+    def test_not_a_cap(self):
+        ft = self.frames(16.67, 0.2)
+        self.assertIsNone(bench.metrics(ft, [16.3] * len(ft), [5.0] * len(ft))["cap"])  # the GPU is simply full
+        self.assertIsNone(caps.detect(self.frames(16.67, 3), "cpu"))  # around 60, but swinging
+        self.assertIsNone(caps.detect(self.frames(1000 / 67, 0.1), "cpu"))  # steady, but on no known rate
+
+    def test_scan_finds_cap_settings_and_benchmark(self):
+        fake_exe(self.game / "game.exe", ["d3d9.dll"])
+        fake_exe(self.game / "GameBenchmark.exe", ["d3d9.dll"])
+        (self.game / "engine.ini").write_text("[Engine]\nbSmoothFrameRate=TRUE\nMaxSmoothedFrameRate=62\nMaxFPSNote=x\n")
+        s = self.scan()
+        self.assertEqual(s["benchmark_files"], ["GameBenchmark.exe"])
+        self.assertTrue(s["exe"].endswith("game.exe"))
+        self.assertEqual([(c["key"], c["value"]) for c in s["cap_settings"]],
+                         [("bSmoothFrameRate", "TRUE"), ("MaxSmoothedFrameRate", "62")])
+
+
+WIKI = """{{Video
+|vsync = always on
+|vsync notes = See [[#High frame rate|High frame rate]].
+|60 fps = hackable
+|60 fps notes = Capped at 29 FPS.<ref>Someone</ref>
+|120 fps = hackable
+|120 fps notes =
+}}
+===High frame rate===
+{{Fixbox|description=Install [[Tool|the tool]]|ref=<ref>x</ref>|fix=
+# Set {{code|MaxFPS}} in {{file|a.ini}}.
+}}
+==Audio==
+Not this.
+"""
+LISTING = """{| class="wikitable"
+|-
+| [[Some Game]] || Main menu → Options → {{Key|R}} || Saves to {{Folder|{{p|game}}\\bench}} || 2020
+|-
+| [[Other: Game]] || ||
+|}"""
+
+
+class Wiki(Base):
+    def test_cap(self):
+        c = wiki.cap(WIKI)
+        self.assertTrue(c["capped"])
+        self.assertEqual(c["60 fps"], {"value": "hackable", "notes": "Capped at 29 FPS."})
+        self.assertIn("Install the tool:", c["how"]["High frame rate"])
+        self.assertIn("Set `MaxFPS` in `a.ini`.", c["how"]["High frame rate"])
+        self.assertNotIn("Not this", c["how"]["High frame rate"])
+        self.assertIsNone(wiki.cap("nothing here"))
+        self.assertFalse(wiki.cap("|60 fps = true\n|120 fps = true\n}}")["capped"])
+
+    def test_benchmark(self):
+        b = wiki.benchmark_row(LISTING, "some game™")
+        self.assertEqual(b["how"], "Main menu → Options → `R`")
+        self.assertIn("<game>", b["notes"])
+        self.assertIsNotNone(wiki.benchmark_row(LISTING, "Other Game"))
+        self.assertIsNone(wiki.benchmark_row(LISTING, "Some Game 2"))
+
+    def test_brief_uses_both_and_survives_offline(self):
+        fake_exe(self.game / "game.exe", ["d3d11.dll"])
+        code, out, _ = cli("goal", str(self.game))
+        self.assertEqual(code, 0)
+        self.assertIn("Benchmark: none known", out)
+        with mock.patch.object(wiki, "look", return_value={"benchmark": wiki.benchmark_row(LISTING, "Some Game"),
+                                                           "cap": wiki.cap(WIKI)}):
+            out = cli("goal", str(self.game))[1]
+        self.assertIn("Main menu → Options", out)
+        self.assertIn("Capped at 29 FPS", out)
+        self.assertIn("Ask the user", out)
+
+
+class Look(Base):
+    def png(self, name, w=640, h=360):
+        p = self.tmp / name
+        p.write_bytes(b"\x89PNG\r\n\x1a\n" + struct.pack(">I4sII", 13, b"IHDR", w, h))
+        return p
+
+    def test_verdicts(self):
+        self.assertEqual(look.judge([(1.5, 0.1)], [(4.0, 0.9)])[0], "different")
+        self.assertEqual(look.judge([(1.5, 0.1)], [(1.4, 0.1)])[0], "same")
+        self.assertEqual(look.judge([(0, 0)], [(0.8, 0.2)])[0], "same")  # real, but nobody can see it
+        self.assertEqual(look.judge([(21, 4.4)], [(22, 4.6)])[0], "cannot tell")  # the camera moved
+
+    def test_needs_two_unchanged_shots_of_one_size(self):
+        a, b, c = self.png("a.png"), self.png("b.png"), self.png("c.png", 1280, 720)
+        with self.assertRaisesRegex(Fail, "at least two"):
+            look.compare([a], [b])
+        with self.assertRaisesRegex(Fail, "different sizes"):
+            look.compare([a, b], [c])
+        with mock.patch.object(look, "distance", side_effect=lambda x, y, h=None: (4, 0.9) if c in (x, y) else (0, 0)):
+            c.write_bytes(a.read_bytes())
+            self.assertEqual(look.compare([a, b], [c])["verdict"], "different")
 
 
 class Changes(Base):
