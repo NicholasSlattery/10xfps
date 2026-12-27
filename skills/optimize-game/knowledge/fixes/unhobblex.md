@@ -33,10 +33,10 @@ These are PhysX-heavy moments. Ordinary scenes gain less, and nothing changes wi
 
 ## Install
 1. `fps snapshot "<game>" --name unhobblex`, because it has its own installer.
-2. `fps get villevu/UnhobbleX "*windows.zip"`, then the user runs `UnhobbleX.exe`. Keep `UnhobbleX-files` next to it.
+2. `fps get villevu/UnhobbleX "*windows.zip" --keep`, then the user runs `UnhobbleX.exe`. Keep `UnhobbleX-files` next to it.
    The build is unsigned, so Windows warns.
 3. NVIDIA cards: NVIDIA Control Panel > Configure PhysX > processor: **CPU**. It cannot speed up GPU PhysX.
-4. Games / install > pick the game > set up. PhysX effects must be on in the game's own settings.
+4. Games / install > pick the game > set up, then `fps snapshot --done <id>`. PhysX effects must be on in the game's own settings.
 5. The live monitor says **Working** when parallel physics is detected.
 
 Mode 2 (UnhobbleX) aims to match the original effects. Mode 3 (UnhobbleX+) is faster and can look different.

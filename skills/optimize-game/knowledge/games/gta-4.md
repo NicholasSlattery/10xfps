@@ -20,4 +20,4 @@ source: https://github.com/ThirteenAG/GTAIV.EFLC.FusionFix
 
 Do not add a separate DXVK on top: FusionFix installs and selects it.
 
-`fps snapshot "Grand Theft Auto IV" --name fusionfix` first, then use the installer from its releases.
+`fps snapshot "Grand Theft Auto IV" --name fusionfix` first, then use the installer from its releases, then `fps snapshot --done <id>`.

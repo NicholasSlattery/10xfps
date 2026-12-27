@@ -23,7 +23,7 @@ Only helps when **GPU-bound**. In a CPU-bound scene upscaling changes nothing.
 ## Install
 1. Read the game's page in the project wiki first: many games need a specific file name or setting.
 2. `fps snapshot "<game>" --name optiscaler`, then `fps get optiscaler/OptiScaler "*.7z"` (needs 7-Zip).
-3. Extract next to the real exe (for Unreal: `<Project>/Binaries/Win64`) and follow its install instructions.
+3. Extract next to the real exe (for Unreal: `<Project>/Binaries/Win64`) and follow its install instructions. Then `fps snapshot --done <id>`.
 4. `Insert` opens the overlay in game, `Page Up` shows frame statistics.
 
 Direct3D 11 games using Direct3D 12 upscalers pay up to about 10% for the detour.

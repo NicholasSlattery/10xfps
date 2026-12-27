@@ -18,7 +18,7 @@ import zipfile
 from collections import Counter
 from pathlib import Path
 
-from . import Fail, home
+from . import Fail, home, storage
 
 UA = {"User-Agent": "10xfps"}
 _token: str | None = None
@@ -56,12 +56,13 @@ def download(url: str, dest: Path, sha256: str | None) -> str:
     tmp, h = dest.with_name(dest.name + ".part"), hashlib.sha256()
     try:
         with urllib.request.urlopen(urllib.request.Request(url, headers=UA), timeout=60) as r, open(tmp, "wb") as f:
+            storage.room(int(r.headers.get("Content-Length") or 0))
             while block := r.read(1 << 20):
                 h.update(block)
                 f.write(block)
-    except (urllib.error.URLError, TimeoutError) as e:
+    except (OSError, Fail) as e:
         tmp.unlink(missing_ok=True)
-        raise Fail(f"Download failed: {url}: {e}") from e
+        raise e if isinstance(e, Fail) else Fail(f"Download failed: {url}: {e}") from e
     if sha256 and h.hexdigest() != sha256.lower():
         tmp.unlink()
         raise Fail(f"Checksum mismatch for {dest.name}: expected {sha256}, got {h.hexdigest()}. The file was deleted.")
@@ -162,7 +163,7 @@ def vet(repo: str) -> dict:
         "issues_closed": (api(f"search/issues?q={q}&per_page=1") or {}).get("total_count", 0)})
 
 
-def get(repo: str, pattern: str, accept_unproven: bool = False) -> dict:
+def get(repo: str, pattern: str, accept_unproven: bool = False, keep: bool = False) -> dict:
     v = vet(repo)
     if v["verdict"] == "suspicious":
         raise Fail(f"{v['repo']} fails the trust check and will not be downloaded: " + "; ".join(v["against"]))
@@ -177,11 +178,14 @@ def get(repo: str, pattern: str, accept_unproven: bool = False) -> dict:
     if len(hits) != 1:
         raise Fail(f"{len(hits)} files match {pattern!r}. Choose one: " + ", ".join(a["name"] for a in rel["assets"]))
     a = hits[0]
-    folder = home() / "downloads" / v["repo"].replace("/", "_") / re.sub(r"[^\w.-]", "_", rel["tag_name"])
+    folder = home() / ("tools" if keep else "downloads") / v["repo"].replace("/", "_") / re.sub(r"[^\w.-]", "_", rel["tag_name"])
     digest = (a.get("digest") or "").removeprefix("sha256:") or None
     got = download(a["browser_download_url"], folder / a["name"], digest)
-    return {"vet": v, "version": rel["tag_name"], "file": str(folder / a["name"]), "sha256": got,
-            "checked_against_github": bool(digest), "extracted": extract(folder / a["name"])}
+    extracted = extract(folder / a["name"])
+    if extracted:
+        (folder / a["name"]).unlink()  # one copy is enough
+    return {"vet": v, "version": rel["tag_name"], "file": None if extracted else str(folder / a["name"]), "sha256": got,
+            "checked_against_github": bool(digest), "extracted": extracted}
 
 
 def extract(path: Path) -> str | None:

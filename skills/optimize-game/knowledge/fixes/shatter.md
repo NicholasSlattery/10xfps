@@ -22,7 +22,7 @@ No comparison between Shatter and UnhobbleX was found. **Measure both**, breakin
 the note. They both replace `PhysXLoader.dll`, so undo one before installing the other.
 
 ## Install
-1. `fps snapshot "Mirror's Edge" --name shatter`, then `fps get Arecsu/shatter "ShatterSetup-*.exe"` and the user runs it.
+1. `fps snapshot "Mirror's Edge" --name shatter`, then `fps get Arecsu/shatter "ShatterSetup-*.exe"` and the user runs it. Then `fps snapshot --done <id>`.
 2. Turn PhysX on in the game's options.
 3. Its **Game settings** can raise the 62 fps cap. If the rooftop slide in chapter 1 no longer steers above 62 fps,
    turn on its slide-steering fix.

@@ -3,9 +3,11 @@ import io
 import json
 import os
 import random
+import shutil
 import struct
 import sys
 import tempfile
+import time
 import unittest
 import zipfile
 from contextlib import redirect_stderr, redirect_stdout
@@ -15,7 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, games, github, goal, kb, look, pe, scan, wiki  # noqa: E402
+from tenx import Fail, bench, caps, changes, games, github, goal, kb, look, pe, scan, storage, wiki  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -303,7 +305,7 @@ class Look(Base):
             self.assertEqual(look.compare([a, b], [c])["verdict"], "different")
 
 
-class Changes(Base):
+class Modded(Base):
     def setUp(self):
         super().setUp()
         fake_exe(self.game / "Some.exe", ["d3d9.dll"], 32)
@@ -312,6 +314,8 @@ class Changes(Base):
         self.dll = self.tmp / "d3d9.dll"
         self.dll.write_bytes(b"new")
 
+
+class Changes(Modded):
     def test_apply_and_undo_is_exact(self):
         before = self.ini.read_bytes()
         m = changes.apply(self.scan(), "t", [str(self.dll)], ["game.ini::Video::vsync=0", "game.ini::Video::fps=0"])
@@ -367,6 +371,115 @@ class Changes(Base):
         self.assertFalse((self.game / "hook.dll").exists())
         self.assertTrue((self.game / "slot1.sav").exists())
         self.assertEqual(len(r["left"]), 1)
+
+
+    def tree(self):
+        return {str(p.relative_to(self.game)): p.read_bytes() if p.is_file() else None for p in self.game.rglob("*")}
+
+    def test_undo_leaves_no_trace(self):
+        (self.game / "old_d3d9.log").write_text("was here before")
+        before = self.tree()
+        m = changes.apply(self.scan(), "t", [f"{self.dll}=new/deep/d3d9.dll", str(self.dll)], ["game.ini::Video::vsync=0"],
+                          leaves=["*_d3d9.log"])
+        (self.game / "Some_d3d9.log").write_text("noise")
+        self.ini.chmod(0o444)  # guides often say to do this
+        changes.undo(m["id"])
+        self.assertEqual(self.tree(), before)
+        self.assertFalse((storage.home() / "changes" / m["id"] / "files").exists())  # the backup went too
+
+    def test_leaves_cannot_match_everything(self):
+        for bad in ("*.log", "*", "*.sav", "../x.log"):
+            with self.assertRaises(Fail):
+                changes.apply(self.scan(), "t", [str(self.dll)], [], leaves=[bad])
+
+    def test_undo_all_and_stacked_changes(self):
+        before = self.tree()
+        a = changes.apply(self.scan(), "a", [], ["game.ini::Video::vsync=0"])
+        changes.apply(self.scan(), "b", [], ["game.ini::Video::vsync=2"])
+        changes.manual("Some Game", "Shadows", "High", "Low")
+        with self.assertRaisesRegex(Fail, "first"):
+            changes.undo(a["id"])
+        r = changes.undo_all()
+        self.assertEqual((len(r["undone"]), r["failed"]), (3, []))
+        self.assertIn("Shadows back to High", r["left"][0])
+        self.assertEqual(self.tree(), before)
+
+    def test_damaged_backup_touches_nothing(self):
+        m = changes.apply(self.scan(), "t", [], ["game.ini::Video::vsync=0"])
+        next((storage.home() / "changes" / m["id"] / "files").iterdir()).write_bytes(b"rot")
+        now = self.tree()
+        with self.assertRaisesRegex(Fail, "damaged"):
+            changes.undo(m["id"], force=True)
+        self.assertEqual(self.tree(), now)
+
+    def test_uninstalled_game_is_not_brought_back(self):
+        m = changes.apply(self.scan(), "t", [], ["game.ini::Video::vsync=0"])
+        shutil.rmtree(self.game)
+        changes.undo(m["id"])
+        self.assertFalse(self.game.exists())
+
+    def test_sealed_snapshot_is_exact_and_small(self):
+        (self.game / "unrelated.dll").write_bytes(b"z" * 1000)
+        before = self.tree()
+        m = changes.snapshot(self.scan(), "installer")
+        (self.game / "Some.exe").write_bytes(b"patched!")
+        (self.game / "sub").mkdir()
+        (self.game / "sub/hook.conf").write_bytes(b"x")
+        self.ini.unlink()
+        changes.seal(m["id"])
+        self.assertEqual(len(list((storage.home() / "changes" / m["id"] / "files").iterdir())), 2)
+        (self.game / "slot1.sav").write_bytes(b"precious")
+        changes.undo(m["id"])
+        self.assertEqual(self.tree(), {**before, "slot1.sav": b"precious"})
+
+    def test_sealed_snapshot_refuses_after_game_update(self):
+        m = changes.snapshot(self.scan(), "installer")
+        (self.game / "Some.exe").write_bytes(b"patched!")
+        changes.seal(m["id"])
+        (self.game / "Some.exe").write_bytes(b"version 2")
+        with self.assertRaises(Fail):
+            changes.undo(m["id"])
+        self.assertEqual((self.game / "Some.exe").read_bytes(), b"version 2")
+
+
+class Storage(Modded):
+    def old(self, rel, n=10, days=30):
+        p = storage.home() / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(b"x" * n)
+        t = time.time() - days * 86400
+        for x in (p, p.parent):
+            os.utime(x, (t, t))
+        return p
+
+    def test_tidy_drops_the_old_and_keeps_what_matters(self):
+        m = changes.apply(self.scan(), "t", [], ["game.ini::Video::vsync=0"])
+        backup = next((storage.home() / "changes" / m["id"] / "files").iterdir())
+        os.utime(backup.parent, (0, 0))
+        gone = [self.old(x) for x in ("downloads/a_b/v1/x.dll", "looks/h.png", "cache/p.json", "runs/g/raw/1.csv")]
+        kept = [backup, self.old("runs/g/base.json"), self.old("knowledge/n.md"), self.old("tools/a_b/v1/t.exe"),
+                self.old("downloads/a_b/v2/y.dll", days=1.5)]
+        storage.tidy()
+        self.assertEqual([p.exists() for p in gone + kept], [False] * 4 + [True] * 5)
+        with mock.patch.object(storage, "LIMIT", 5):
+            storage.tidy()
+        self.assertFalse(kept[-1].exists())
+        self.assertTrue(backup.exists())
+
+    def test_uninstall(self):
+        m = changes.apply(self.scan(), "t", [], ["game.ini::Video::vsync=0"])
+        self.old("knowledge/n.md")
+        self.assertEqual(cli("uninstall")[0], 1)  # the backup is still needed
+        changes.undo(m["id"])
+        self.assertEqual(storage.remove(False)["left"], ["knowledge"])
+        storage.remove(True)
+        self.assertFalse((self.tmp / "home").exists())
+
+    def test_never_fills_the_drive(self):
+        with mock.patch.object(storage.shutil, "disk_usage", return_value=mock.Mock(free=storage.SPARE)):
+            with self.assertRaisesRegex(Fail, "free"):
+                changes.snapshot(self.scan(), "x")
+        self.assertEqual(changes.history(), [])
 
 
 class Vet(unittest.TestCase):

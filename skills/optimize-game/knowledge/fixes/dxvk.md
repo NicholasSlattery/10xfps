@@ -25,7 +25,8 @@ Known results point both ways: one creator's GTA IV test on an Arc A750 went fro
 1. `fps get doitsujin/dxvk "dxvk-*.tar.gz"`
 2. Match the **game's** bits (`fps scan` shows them): `x32` for 32-bit, `x64` for 64-bit.
 3. Copy only what the API needs, next to the exe, for example
-   `fps apply "<game>" --name dxvk --put "<extracted>/dxvk-<version>/x32/d3d9.dll"`
+   `fps apply "<game>" --name dxvk --put "<extracted>/dxvk-<version>/x32/d3d9.dll" --leaves "*_d3d9.log"`
+   (it writes a log per DLL; `--leaves` lets undo remove them: `*_d3d11.log`, `*_dxgi.log`, and `*.dxvk-cache` for old versions)
    - d3d8: `d3d8.dll` + `d3d9.dll`
    - d3d9: `d3d9.dll`
    - d3d10: `d3d10core.dll` + `d3d11.dll` + `dxgi.dll`

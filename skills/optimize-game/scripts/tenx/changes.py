@@ -9,9 +9,10 @@ import shutil
 import time
 from pathlib import Path
 
-from . import Fail, home
+from . import Fail, home, storage
 
 LOADS_CODE = {".dll", ".asi", ".exe", ".so"}
+JUNK = {".log", ".dxvk-cache", ".dmp"}
 KEEP = {".dll", ".exe", ".asi", ".ini", ".cfg", ".xml", ".json", ".config", ".txt", ".toml", ".lua"}
 
 
@@ -38,8 +39,17 @@ def _save(m: dict) -> None:
     os.replace(tmp, path)
 
 
+def _files(m: dict) -> Path:
+    return _dir() / m["id"] / "files"
+
+
+def _order(m: dict) -> tuple:
+    return m["id"][:15], m.get("t", 0)
+
+
 def history() -> list[dict]:
-    return [json.loads(p.read_text("utf-8")) for p in sorted(_dir().glob("*/manifest.json"))]
+    """Oldest first."""
+    return sorted((json.loads(p.read_text("utf-8")) for p in _dir().glob("*/manifest.json")), key=_order)
 
 
 def _new(game: str, name: str, kind: str) -> dict:
@@ -50,7 +60,7 @@ def _new(game: str, name: str, kind: str) -> dict:
         n += 1
         cid = f"{base}-{n}"
     (_dir() / cid / "files").mkdir(parents=True)
-    return {"id": cid, "game": game, "name": name, "kind": kind, "at": time.strftime("%Y-%m-%d %H:%M"),
+    return {"id": cid, "game": game, "name": name, "kind": kind, "at": time.strftime("%Y-%m-%d %H:%M"), "t": time.time_ns(),
             "undone": False, "files": []}
 
 
@@ -85,8 +95,13 @@ def _decode(raw: bytes) -> tuple[str, str]:
         return raw.decode("latin-1"), "latin-1"
 
 
-def apply(scan: dict, name: str, puts: list[str], inis: list[str], dry: bool = False, no_anticheat: bool = False) -> dict:
-    """puts: 'source=destination' (relative destinations start at the exe's folder). inis: 'file::section::key=value'."""
+def apply(scan: dict, name: str, puts: list[str], inis: list[str], dry: bool = False, no_anticheat: bool = False,
+          leaves: list[str] | None = None) -> dict:
+    """puts: 'source=destination' (relative destinations start at the exe's folder). inis: 'file::section::key=value'.
+    leaves: patterns of logs and caches the fix will write next to the exe, so undo can take those along."""
+    for x in leaves or []:
+        if Path(x).suffix.lower() not in JUNK or re.search(r"[\\/]|^\*\.", x) and x != "*.dxvk-cache":
+            raise Fail(f"--leaves {x!r}: give a plain file pattern such as 'Game_d3d9.log' or '*_d3d9.log' ({', '.join(sorted(JUNK))}).")
     base = Path(scan["exe"]).parent if scan.get("exe") else Path(scan["path"])
     plan: list[tuple[Path, bytes | Path]] = []
     for spec in puts:
@@ -114,10 +129,15 @@ def apply(scan: dict, name: str, puts: list[str], inis: list[str], dry: bool = F
     plan += [(t, text.encode(enc)) for t, (text, enc) in texts.items()]
     if not plan:
         raise Fail("Nothing to do: give at least one --put or --ini.")
+    if len({str(t).lower() for t, _ in plan}) < len(plan):
+        raise Fail("The same file is changed twice in one go. Do it in two steps, so each can be undone.")
     if dry:
         return {"dry_run": True, "files": [{"path": str(t), "exists": t.is_file()} for t, _ in plan]}
 
+    storage.room(sum(t.stat().st_size for t, _ in plan if t.is_file()))
     m = _new(scan["name"], name, "apply")
+    m["made"] = sorted({str(d) for t, _ in plan for d in t.parents if not d.exists()})
+    m["leaves"] = [[str(base), leaves, [p.name for x in leaves for p in base.glob(x)]]] if leaves else []
     _save(m)
     try:
         for i, (target, content) in enumerate(plan):
@@ -145,24 +165,59 @@ def apply(scan: dict, name: str, puts: list[str], inis: list[str], dry: bool = F
 def snapshot(scan: dict, name: str) -> dict:
     """Before running someone else's installer: remember the folder, keep copies of small code and config files."""
     root = Path(scan["path"])
-    m = _new(scan["name"], name, "snapshot")
-    m["root"], m["listing"] = str(root), {}
-    n = 0
-    for d, _, names in os.walk(root):
+    rows = {}
+    for d, dirs, names in os.walk(root):
         for f in names:
             p = Path(d) / f
             s = p.stat()
-            row = [s.st_size, s.st_mtime_ns, None]
-            if p.suffix.lower() in KEEP and s.st_size < 64 << 20:
-                row[2] = f"{n:05d}-{p.name}"
-                shutil.copy2(p, _dir() / m["id"] / "files" / row[2])
-                n += 1
-            m["listing"][str(p.relative_to(root))] = row
+            rows[str(p.relative_to(root))] = [s.st_size, s.st_mtime_ns, None]
+    copy = [r for r, (n, _, _) in rows.items() if Path(r).suffix.lower() in KEEP and n < 64 << 20]
+    storage.room(sum(rows[r][0] for r in copy))
+    m = _new(scan["name"], name, "snapshot")
+    m.update(root=str(root), listing=rows, sealed=False,
+             dirs=[str((Path(d) / x).relative_to(root)) for d, dirs, _ in os.walk(root) for x in dirs])
+    try:
+        for n, rel in enumerate(copy):
+            rows[rel][2] = f"{n:05d}-{Path(rel).name}"
+            shutil.copy2(root / rel, _files(m) / rows[rel][2])
+        _save(m)
+    except OSError as e:
+        shutil.rmtree(_dir() / m["id"], ignore_errors=True)
+        raise Fail(f"Could not copy the game's files ({e}). Nothing was changed.") from e
+    return m
+
+
+def seal(cid: str) -> dict:
+    """After the installer: note exactly what it did, and drop the copies of everything it did not touch."""
+    m = _find(cid)
+    if m["kind"] != "snapshot" or m["undone"] or m["sealed"]:
+        raise Fail(f"{m['id']} is not a snapshot waiting for its installer.")
+    root, d = Path(m["root"]), diff(m)
+    m["result"] = d
+    m["after"] = {r: sha(root / r) for r in d["added"] + d["changed"]}
+    m["listing"] = {r: m["listing"][r] for r in d["changed"] + d["removed"]}
+    m["before"] = {r: sha(_files(m) / row[2]) for r, row in m["listing"].items() if row[2]}
+    m["sealed"] = True
+    _save(m)
+    used = {row[2] for row in m["listing"].values()}
+    for f in _files(m).iterdir():
+        if f.name not in used:
+            f.unlink()
+    m["no_copy"] = [r for r, row in m["listing"].items() if not row[2]]
+    return m
+
+
+def manual(game: str, what: str, was: str, now: str) -> dict:
+    """A setting changed by hand, in a menu or a driver panel. Undo cannot press the button, but it can say what to press."""
+    m = _new(game, what, "manual")
+    m.update(was=was, now=now)
     _save(m)
     return m
 
 
 def diff(m: dict) -> dict:
+    if m.get("sealed"):
+        return m["result"]
     root, seen = Path(m["root"]), set()
     out = {"added": [], "changed": [], "removed": []}
     for d, _, names in os.walk(root):
@@ -179,43 +234,126 @@ def diff(m: dict) -> dict:
     return out
 
 
-def undo(cid: str, force: bool = False) -> dict:
-    found = [m for m in history() if m["id"] == cid] or [m for m in history() if cid in m["id"]]
+def _find(cid: str) -> dict:
+    every = history()
+    found = [m for m in every if m["id"] == cid] or [m for m in every if cid in m["id"]]
     if len(found) != 1:
         raise Fail(f"{len(found)} changes match {cid!r}. Run `fps changes`.")
-    m = found[0]
+    return found[0]
+
+
+def _put_back(backup: Path, target: Path) -> None:
+    target.parent.mkdir(parents=True, exist_ok=True)
+    if target.is_file():
+        target.chmod(0o666)  # some guides tell people to make their ini read-only
+    tmp = target.with_name(target.name + ".tenxtmp")
+    shutil.copy2(backup, tmp)
+    os.replace(tmp, target)
+
+
+def _delete(target: Path) -> None:
+    if target.is_file():
+        target.chmod(0o666)
+        target.unlink()
+
+
+def _prune(folders: list[Path]) -> None:
+    for d in sorted(set(folders), key=lambda p: -len(p.parts)):
+        if d.is_dir() and not any(d.iterdir()):
+            d.rmdir()
+
+
+def undo(cid: str, force: bool = False) -> dict:
+    m = _find(cid)
     if m["undone"]:
         raise Fail(f"{m['id']} is already undone.")
-    store, done, left = _dir() / m["id"] / "files", [], []
-    if m["kind"] == "snapshot":
-        root, d = Path(m["root"]), diff(m)
-        for rel in d["changed"] + d["removed"]:
-            backup = m["listing"][rel][2]
-            if backup:
-                (root / rel).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copy2(store / backup, root / rel)
-                done.append(rel)
-            else:
-                left.append(f"{rel} (no copy kept: verify the game's files in its launcher)")
-        for rel in d["added"]:  # could be saves or screenshots, so only code is removed
-            if Path(rel).suffix.lower() in LOADS_CODE:
-                (root / rel).unlink()
-                done.append(rel)
-            else:
-                left.append(f"{rel} (new file, left in place)")
+    left: list[str] = []
+    if m["kind"] == "manual":
+        left = [f"by hand: set {m['name']} back to {m['was']} (it was changed to {m['now']})"]
+        steps = []
+    elif m["kind"] == "snapshot":
+        steps, left = _snapshot_steps(m, force)
     else:
-        for e in m["files"]:
-            now = sha(Path(e["path"]))
-            if now not in (e["after"], e["before"]) and not force:
-                raise Fail(f"{e['path']} changed since (a game update?). Nothing was touched. Check it, then use --force.")
-        for e in reversed(m["files"]):
-            p = Path(e["path"])
-            if e["backup"]:
-                shutil.copy2(store / e["backup"], p)
-            elif p.is_file():
-                p.unlink()
-            p.with_name(p.name + ".tenxtmp").unlink(missing_ok=True)
-            done.append(str(p))
+        steps = [(Path(e["path"]), e["backup"], e["before"], e["after"]) for e in reversed(m["files"])]
+    # A game that was uninstalled needs nothing put back. Its folder was there when the change was made.
+    gone = [s for s in steps if not (Path(m["root"]) if m["kind"] == "snapshot" else s[0].parent).is_dir()]
+    left += [f"{s[0]} (its folder is gone, nothing to put back)" for s in gone]
+    steps = [s for s in steps if s not in gone]
+    # Look at everything before touching anything.
+    for path, backup, before, after in steps:
+        if backup and (not before or sha(_files(m) / backup) != before):
+            raise Fail(f"The backup of {path} is missing or damaged. Nothing was touched. Let the game's launcher verify its files.")
+        if after is not False and sha(path) not in (after, before) and not force:
+            newer = [x["id"] for x in history() if not x["undone"] and _order(x) > _order(m) and str(path) in _paths(x)]
+            raise Fail(f"{path} changed again after this. " + (f"Undo {newer[-1]} first." if newer else
+                       "A game update? Nothing was touched. Check it, then use --force."))
+    done, overwritten = [], False
+    try:
+        for path, backup, before, after in steps:
+            now = sha(path)
+            if now != before:
+                if after is not False and now not in (after, None):  # --force: keep what is thrown out, for a week
+                    shutil.copy2(path, _files(m) / f"replaced-{len(done):03d}-{path.name}")
+                    overwritten = True
+                _put_back(_files(m) / backup, path) if backup else _delete(path)
+            path.with_name(path.name + ".tenxtmp").unlink(missing_ok=True)
+            done.append(str(path))
+        for folder, patterns, had in m.get("leaves", []):
+            for p in [p for x in patterns for p in Path(folder).glob(x)]:
+                if p.name not in had and p.is_file():
+                    _delete(p)
+                    done.append(str(p))
+        _prune([Path(d) for d in m.get("made", [])])
+        if m["kind"] == "snapshot":
+            root = Path(m["root"])
+            _prune([d for p in done for d in Path(p).parents if d.is_relative_to(root) and d != root
+                    and str(d.relative_to(root)) not in m.get("dirs", [])] if "dirs" in m else [])
+    except OSError as e:
+        raise Fail(f"Stopped halfway: {e}. The backups are kept. Close the game and its launcher, then run the same undo again.") from e
     m["undone"] = True
+    m.pop("listing", None)
+    m.pop("dirs", None)
     _save(m)
+    if not overwritten:  # everything is back and checked, so the copies have done their work
+        shutil.rmtree(_files(m), ignore_errors=True)
     return {"id": m["id"], "restored": done, "left": left}
+
+
+def _paths(m: dict) -> set[str]:
+    return ({e["path"] for e in m["files"]} | {str(Path(m["root"]) / r) for r in m.get("after", {})})
+
+
+def _snapshot_steps(m: dict, force: bool) -> tuple[list, list[str]]:
+    """(path, backup, hash before, hash after); after=False means unknown, because the snapshot was never sealed."""
+    root, d, left, steps = Path(m["root"]), diff(m), [], []
+    sealed = m.get("sealed")
+    if not sealed and not force and time.time_ns() - m.get("t", 0) > 86400 * 10**9:
+        raise Fail("This snapshot is over a day old and `fps snapshot --done` was never run, so a game update cannot be told "
+                   "from the installer's work. Nothing was touched. See `fps changes <id>`, then use --force.")
+    for rel in d["changed"] + d["removed"]:
+        backup = m["listing"][rel][2]
+        if backup:
+            steps.append((root / rel, backup, m["before"][rel] if sealed else sha(_files(m) / backup), m["after"].get(rel) if sealed else False))
+        else:
+            left.append(f"{rel} (too big or not code, no copy kept: verify the game's files in its launcher)")
+    for rel in d["added"]:
+        if sealed or Path(rel).suffix.lower() in LOADS_CODE:
+            steps.append((root / rel, None, None, m["after"][rel] if sealed else False))
+        else:  # without a seal it could be a save or a screenshot
+            left.append(f"{rel} (new file, left in place)")
+    return steps, left
+
+
+def undo_all(game: str | None = None) -> dict:
+    """Newest first, so stacked changes come off in the right order. One that fails does not stop the others."""
+    out = {"undone": [], "left": [], "failed": []}
+    for m in reversed(history()):
+        if m["undone"] or (game and m["game"] != game):
+            continue
+        try:
+            r = undo(m["id"])
+            out["undone"].append(m["id"])
+            out["left"] += r["left"]
+        except Fail as e:
+            out["failed"].append(f"{m['id']}: {e}")
+    return out

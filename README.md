@@ -102,11 +102,19 @@ Known fixes that match
 
 ## It will not wreck your PC or your account
 
-- **One-command undo.** Every file it changes is backed up first. Undo restores it byte for byte, and refuses if the game was updated since.
+- **One-command undo.** Every file it changes is backed up first. `fps undo` checks the backup and restores it byte for byte, removes what was
+  added, and refuses if the game was updated since. `fps undo --all` takes everything off. Settings you changed by hand in a menu
+  are written down, so it can tell you what to set back.
+- **It cleans up after itself.** Recordings are deleted once the numbers are saved, backups once an undo has succeeded, and downloads
+  after a week, or sooner above 500 MB. It never fills the last 2 GB of a drive. `fps storage` shows every megabyte.
+- **It leaves completely.** `fps undo --all`, then `fps uninstall`.
 - **Anti-cheat is a wall.** If one is found, everything that loads code into the game is blocked, even a renamed DLL. Settings and driver options only.
 - **Downloads are vetted.** Searching for FPS fixes is how people get malware. `fps vet` checks whether a repo's stars, watchers,
   downloads, age and source code add up. In one live search, it hid 12 of the 18 new "performance fix" repos it found.
 - **No security for frames.** It never turns off antivirus, memory integrity or driver signing. No registry "debloat".
+
+What it cannot take back: files over 64 MB, or data files, that another tool's installer overwrites (it names them, and your game launcher's
+"verify files" restores them), and anything such an installer does outside the game's folder.
 
 It is still software that changes games. Anti-cheat detection reads files and can miss one: tell your agent if you play online.
 
@@ -141,7 +149,8 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `goal` | turns "optimize it" into the brief |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
 | `look` | does it still look the same? Butteraugli on screenshots, with a heatmap |
-| `apply` `snapshot` `changes` `undo` | change files and take it back |
+| `apply` `snapshot` `manual` `changes` `undo` | change things and take them back |
+| `storage` `clean` `uninstall` | how much disk it uses; free it now; remove everything |
 | `vet` `get` | check a repo; download one release file with its checksum verified |
 | `radar` | newer versions, and fixes nobody has written up |
 | `kb search / show / new / check / share / sync` | the memory |

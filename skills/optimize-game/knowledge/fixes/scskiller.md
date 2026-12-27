@@ -23,7 +23,7 @@ It fixes shader-compilation stutter **only**. Tell the difference first:
 - Hitch at the same place every time you cross it: streaming/traversal. This will not help.
 
 ## Use
-1. `fps get BlueHeisenberg/SCSKiller "SCSKiller-*Portable.zip"`. Unsigned, so SmartScreen warns.
+1. `fps get BlueHeisenberg/SCSKiller "SCSKiller-*Portable.zip" --keep`. Unsigned, so SmartScreen warns.
 2. Queue the game, press Compile, keep the game closed.
 3. Some games need a recording first: Record on, play a few minutes, compile.
 4. Repeat after every driver update, which clears the cache.

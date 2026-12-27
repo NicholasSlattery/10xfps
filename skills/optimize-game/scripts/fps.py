@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import Fail, __version__, bench, caps, changes, games, github, goal, hw, kb, look, scan, wiki  # noqa: E402
+from tenx import Fail, __version__, bench, caps, changes, games, github, goal, hw, kb, look, scan, storage, wiki  # noqa: E402
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -142,6 +142,7 @@ def do_bench(a):
             bench.capture(exe, a.seconds, a.delay, csv)
             m = bench.load(csv, exe)
             bench.save(g["name"], a.label, m, a.scene)
+            csv.unlink()  # the numbers are saved; the recording is megabytes per run
             out.append(m)
     L = [f"run {i + 1}: {m['avg_fps']} fps, 1% low {m['low1_fps']}, 0.1% low {m['low01_fps']}, "
          f"{m['hitches_per_min']} hitches/min" for i, m in enumerate(out)]
@@ -155,16 +156,48 @@ def do_bench(a):
 
 def do_apply(a):
     s = scan.scan(games.find(a.game))
-    m = changes.apply(s, a.name, a.put, a.ini, a.dry_run, a.anticheat_is_off)
+    m = changes.apply(s, a.name, a.put, a.ini, a.dry_run, a.anticheat_is_off, a.leaves)
     if a.dry_run:
         return m, "Would change:\n" + "\n".join(f"  {'replace' if f['exists'] else 'create '} {f['path']}" for f in m["files"])
     return m, "Changed:\n" + "\n".join(f"  {f['path']}" for f in m["files"]) + f"\nUndo with: {ME} undo {m['id']}"
 
 
 def do_snapshot(a):
+    if a.done:
+        m = changes.seal(a.game)
+        L = [f"{k}: {', '.join(v) or 'nothing'}" for k, v in m["result"].items()]
+        L += [f"NOT REVERSIBLE HERE, tell the user: {x} (no copy; the launcher's file check restores it)" for x in m["no_copy"]]
+        return {"id": m["id"], **m["result"], "no_copy": m["no_copy"]}, "\n".join(L + [f"Undo: {ME} undo {m['id']}"])
+    if not a.name:
+        raise Fail("Give it a --name.")
     m = changes.snapshot(scan.scan(games.find(a.game)), a.name)
     return {"id": m["id"], "files": len(m["listing"])}, (
-        f"Remembered {len(m['listing'])} files. Run the installer now.\nSee what it did: {ME} changes {m['id']}\nUndo: {ME} undo {m['id']}")
+        f"Remembered {len(m['listing'])} files. Run the installer now. Right after it, always:\n  {ME} snapshot --done {m['id']}\nUndo: {ME} undo {m['id']}")
+
+
+def do_manual(a):
+    m = changes.manual(games.find(a.game)["name"], a.what, a.was, a.now)
+    return m, f"Written down: {a.what}, {a.was} -> {a.now}. `{ME} undo {m['id']}` will tell how to put it back."
+
+
+def do_storage(a):
+    r = storage.report()
+    L = [f"{storage.human(r['total'])} in {r['folder']}"]
+    L += [f"  {storage.human(n):>10}  {storage.WHAT[k]}" for k, n in r["kept"].items() if n]
+    L += [f"  {storage.human(n):>10}  {storage.WHAT[k]}: `{ME} clean` removes it" for k, n in r["can_go"].items() if n]
+    return r, "\n".join(L + [f"Cleans itself: such files go after {storage.DAYS} days, or sooner above {storage.human(storage.LIMIT)}."])
+
+
+def do_clean(a):
+    n = storage.clean()
+    return {"freed": n}, f"Freed {storage.human(n)}. Backups of changes still in place, results and notes were kept."
+
+
+def do_uninstall(a):
+    r = storage.remove(a.notes_too)
+    L = [f"Freed {storage.human(r['freed'])}."] + ([f"Left in {r['folder']}: {', '.join(r['left'])}"] if r["left"] else [])
+    return r, "\n".join(L + ["Two things only the user can do:", "  remove the skill or plugin itself from their agent",
+                             '  take back the recording permission, as administrator: net localgroup "Performance Log Users" "%USERNAME%" /delete'])
 
 
 def do_changes(a):
@@ -177,6 +210,12 @@ def do_changes(a):
 
 
 def do_undo(a):
+    if a.all:
+        r = changes.undo_all(games.find(a.id)["name"] if a.id else None)
+        return r, "\n".join([f"Undone: {len(r['undone'])}"] + [f"  {x}" for x in r["undone"]] + [f"  left: {x}" for x in r["left"]]
+                            + [f"  FAILED {x}" for x in r["failed"]])
+    if not a.id:
+        raise Fail("Which one? Give an id from `fps changes`, or --all.")
     r = changes.undo(a.id, a.force)
     return r, "\n".join([f"Undone: {r['id']}"] + [f"  restored {x}" for x in r["restored"]] + [f"  left: {x}" for x in r["left"]])
 
@@ -189,8 +228,8 @@ def do_vet(a):
 
 
 def do_get(a):
-    r = github.get(a.repo, a.file, a.accept_unproven)
-    return r, (f"{r['vet']['repo']} {r['version']} ({r['vet']['verdict']})\n  {r['file']}\n  sha256 {r['sha256']}"
+    r = github.get(a.repo, a.file, a.accept_unproven, a.keep)
+    return r, (f"{r['vet']['repo']} {r['version']} ({r['vet']['verdict']})\n  {r['file'] or a.file}\n  sha256 {r['sha256']}"
                + (" (matches GitHub)" if r["checked_against_github"] else " (GitHub gives no checksum for this file)")
                + (f"\n  extracted to {r['extracted']}" if r["extracted"] else "\n  not extracted: open it with 7-Zip"))
 
@@ -287,23 +326,36 @@ def main(argv=None) -> int:
     c.add_argument("--name", required=True)
     c.add_argument("--put", action="append", default=[], metavar="SRC[=DEST]", help="copy a file in; DEST is relative to the exe's folder")
     c.add_argument("--ini", action="append", default=[], metavar="FILE::SECTION::KEY=VALUE")
+    c.add_argument("--leaves", action="append", default=[], metavar="PATTERN", help="a log or cache the fix writes next to the exe; undo removes it too")
     c.add_argument("--dry-run", action="store_true")
     c.add_argument("--anticheat-is-off", action="store_true",
                    help="only when the user confirmed they start the game offline with anti-cheat disabled")
-    c = cmd("snapshot", do_snapshot, "remember a game folder before running someone else's installer")
+    c = cmd("snapshot", do_snapshot, "remember a game folder before running someone else's installer; --done right after it")
+    c.add_argument("game", help="the game, or with --done the snapshot's id")
+    c.add_argument("--name")
+    c.add_argument("--done", action="store_true", help="note what the installer did and drop the copies it did not need")
+    c = cmd("manual", do_manual, "write down a setting changed by hand, so it can be put back")
     c.add_argument("game")
-    c.add_argument("--name", required=True)
+    c.add_argument("--what", required=True, help="where and which, e.g. 'Graphics menu, shadow quality'")
+    c.add_argument("--was", required=True)
+    c.add_argument("--now", required=True)
     c = cmd("changes", do_changes, "everything this tool changed")
     c.add_argument("id", nargs="?")
     c = cmd("undo", do_undo, "put files back")
-    c.add_argument("id")
+    c.add_argument("id", nargs="?", help="with --all: only this game")
+    c.add_argument("--all", action="store_true", help="everything, newest first")
     c.add_argument("--force", action="store_true")
+    cmd("storage", do_storage, "how much disk this tool uses, and for what")
+    cmd("clean", do_clean, "delete downloads, caches and leftovers now")
+    c = cmd("uninstall", do_uninstall, "delete everything this tool stored (undo everything first)")
+    c.add_argument("--notes-too", action="store_true", help="also the notes you wrote")
     c = cmd("vet", do_vet, "does this GitHub repo look real?")
     c.add_argument("repo")
     c = cmd("get", do_get, "vet a repo, download one release file, verify its checksum")
     c.add_argument("repo")
     c.add_argument("file", help="file name or pattern, e.g. '*windows.zip'")
     c.add_argument("--accept-unproven", action="store_true", help="only after the user said yes")
+    c.add_argument("--keep", action="store_true", help="a tool that stays in use where it is: never cleaned up automatically")
     c = cmd("radar", do_radar, "newer versions of known fixes, and new fixes nobody has written up yet")
     c.add_argument("--discover", action="store_true")
     c.add_argument("--days", type=int, default=90)
@@ -314,6 +366,11 @@ def main(argv=None) -> int:
     a = p.parse_args(argv)
     try:
         data, text = a.fn(a)
+        if a.cmd not in ("uninstall", "storage"):
+            try:
+                storage.tidy()
+            except OSError:
+                pass  # housekeeping never gets in the way
     except Fail as e:
         print(json.dumps({"error": str(e)}) if a.json else f"error: {e}", file=sys.stdout if a.json else sys.stderr)
         return 1

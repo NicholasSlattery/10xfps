@@ -47,7 +47,15 @@ def capture(process: str, seconds: int, delay: int, out: Path) -> None:
            "--terminate_after_timed", "--no_console_stats", "--stop_existing_session", "--session_name", "tenxfps"]
     if delay:
         cmd += ["--delay", str(delay)]
-    r = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + delay + 60, stdin=subprocess.DEVNULL)
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + delay + 60, stdin=subprocess.DEVNULL)
+    except BaseException as e:  # a killed PresentMon leaves its Windows trace running, also after Ctrl+C
+        subprocess.run([str(presentmon()), "--terminate_existing_session", "--session_name", "tenxfps"],
+                       capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+        out.unlink(missing_ok=True)
+        if isinstance(e, subprocess.TimeoutExpired):
+            raise Fail("PresentMon did not finish. The recording was stopped and thrown away.") from e
+        raise
     text = (r.stdout or "") + (r.stderr or "")
     if "access denied" in text.lower() or "access is denied" in text.lower():
         raise Fail(ACCESS_HELP)

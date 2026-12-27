@@ -79,10 +79,28 @@ config files are all there is. If they keep it, the goal becomes zero hitches at
 
 - Your own changes: `fps apply "<game>" --name dxvk --put "<file>[=<name in the exe's folder>]"` or
   `--ini "<file>::<section>::<key>=<value>"`. Try `--dry-run` first.
-- Someone else's installer: `fps snapshot "<game>" --name <tool>` before it runs.
-- `fps changes` lists everything, `fps undo <id>` puts it back.
+- Will the fix write logs or caches next to the exe? Add `--leaves "*_d3d9.log"`, so undo takes those too.
+- Someone else's installer: `fps snapshot "<game>" --name <tool>` before it runs, `fps snapshot --done <id>` **right after**.
+  That records exactly what it did and drops the copies it did not need. If it prints `NOT REVERSIBLE HERE`, tell the user.
+  It watches the game's folder only: use the tool's own uninstaller for anything it puts elsewhere.
+- `fps changes` lists everything, `fps undo <id>` puts it back, `fps undo --all ["<game>"]` takes everything off, newest first.
 - Close the game first. Never change files by hand around these commands: what is not recorded cannot be undone.
-- Settings the game stores in the registry or its own menu: write down the old value in your report.
+- Settings changed by hand, in the game's menu or a driver panel: **before** changing one, write it down with
+  `fps manual "<game>" --what "Graphics, shadows" --was High --now Medium`. Undo then tells the user what to set back.
+
+## Leave nothing behind
+
+Undo each change that did not earn its place as soon as it has lost, not at the end. Before you report:
+
+1. `fps changes`: only what is in the final set may still be `active`.
+2. `fps storage`: say in one line how much disk is used. `fps clean` deletes downloads, caches and leftovers now; otherwise
+   they go by themselves after 7 days, or sooner above 500 MB. Backups of active changes are never deleted.
+3. Offer to delete the screenshots you had the user take, and anything you made outside `~/.10xfps`. Better: put temporary
+   work in a temp folder from the start.
+4. Tools that run from where they are (UnhobbleX, SCSKiller, DLSS Swapper): `fps get --keep`, or they get cleaned up.
+
+"Undo everything" is `fps undo --all`. "Remove it completely" is that, then `fps uninstall`, which keeps the user's own notes
+unless they say `--notes-too`.
 
 ## Hard rules
 

@@ -22,7 +22,7 @@ without seeing it. Newer models can also cost more GPU time per frame, most of a
 ## Use
 1. `fps scan` lists the versions a game has.
 2. NVIDIA: try the per-game DLSS override in the NVIDIA app first. It changes no game files.
-3. Otherwise `fps get beeradmoore/dlss-swapper "*portable.zip"`. It keeps the original for restoring.
+3. Otherwise `fps get beeradmoore/dlss-swapper "*portable.zip" --keep`. It keeps the original for restoring.
 4. Compare picture and numbers at the same output resolution, then try one quality level lower.
 
 Its authors do not promise better performance, and a swap can stop a game from starting. There are fake DLSS Swapper
