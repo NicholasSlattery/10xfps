@@ -17,7 +17,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, games, github, goal, kb, look, pe, scan, storage, wiki  # noqa: E402
+from tenx import Fail, bench, caps, changes, compact, games, github, goal, kb, look, pe, scan, storage, wiki  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -440,6 +440,45 @@ class Changes(Modded):
         with self.assertRaises(Fail):
             changes.undo(m["id"])
         self.assertEqual((self.game / "Some.exe").read_bytes(), b"version 2")
+
+
+class Epic(Base):
+    def test_games_from_the_new_launcher(self):
+        self.game.mkdir()
+        values = {"DisplayName": "Some Game Enhanced", "InstallLocation": str(self.game)}
+
+        def reg(root, path, name=None):
+            if root != "HKEY_CURRENT_USER" or "Uninstall" not in path:
+                return None
+            return values.get(name) if name else ["Other", "EpicGames-1"]
+        with mock.patch.object(games, "_reg", reg), mock.patch.object(games, "steam_roots", lambda: []):
+            g = games.find("some game")
+        self.assertEqual((g["store"], g["path"]), ("epic", str(self.game)))
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows compression")
+class Compact(Modded):
+    def test_shrinks_and_comes_back(self):
+        (self.game / "words.txt").write_bytes(b"the same words again " * 50000)
+        (self.game / "packed.pak").write_bytes(random.Random(1).randbytes(1 << 20))
+        before = {p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.game.iterdir()}
+        e = compact.estimate(self.scan(), "xpress8k")
+        self.assertEqual([Path(p).name for p in e["files"]], ["words.txt"])
+        m = compact.apply(self.scan(), "xpress8k")
+        self.assertLess(compact.on_disk(self.game / "words.txt"), 500000)
+        self.assertEqual({p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.game.iterdir()}, before)
+        changes.undo(m["id"])
+        self.assertGreaterEqual(compact.on_disk(self.game / "words.txt"), 1050000)
+        self.assertEqual({p: (p.read_bytes(), p.stat().st_mtime_ns) for p in self.game.iterdir()}, before)
+        self.assertEqual(list(storage.home().glob("sample-*")), [])
+
+    def test_directstorage_and_packed_games_are_left_alone(self):
+        with self.assertRaisesRegex(Fail, "packed already"):
+            compact.apply(self.scan(), "xpress8k")
+        (self.game / "words.txt").write_bytes(b"the same words again " * 50000)
+        (self.game / "dstorage.dll").write_bytes(b"x")
+        with self.assertRaisesRegex(Fail, "DirectStorage"):
+            compact.apply(self.scan(), "xpress8k")
 
 
 class Storage(Modded):

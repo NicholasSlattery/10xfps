@@ -207,6 +207,15 @@ def seal(cid: str) -> dict:
     return m
 
 
+def record(game: str, name: str, kind: str, **more) -> dict:
+    m = {**_new(game, name, kind), **more}
+    _save(m)
+    return m
+
+
+update = _save
+
+
 def manual(game: str, what: str, was: str, now: str) -> dict:
     """A setting changed by hand, in a menu or a driver panel. Undo cannot press the button, but it can say what to press."""
     m = _new(game, what, "manual")
@@ -271,6 +280,13 @@ def undo(cid: str, force: bool = False) -> dict:
     if m["kind"] == "manual":
         left = [f"by hand: set {m['name']} back to {m['was']} (it was changed to {m['now']})"]
         steps = []
+    elif m["kind"] == "compact":
+        from .compact import unpack
+        stuck = unpack(m["packed"])
+        if stuck:
+            raise Fail(f"{len(stuck)} files are still compressed, for example {stuck[0]}. Close the game and run the same undo again.")
+        steps = []
+        m["unpacked"] = len(m.pop("packed"))
     elif m["kind"] == "snapshot":
         steps, left = _snapshot_steps(m, force)
     else:
@@ -316,7 +332,7 @@ def undo(cid: str, force: bool = False) -> dict:
     _save(m)
     if not overwritten:  # everything is back and checked, so the copies have done their work
         shutil.rmtree(_files(m), ignore_errors=True)
-    return {"id": m["id"], "restored": done, "left": left}
+    return {"id": m["id"], "restored": done + ([f"{m['unpacked']} files unpacked"] if "unpacked" in m else []), "left": left}
 
 
 def _paths(m: dict) -> set[str]:

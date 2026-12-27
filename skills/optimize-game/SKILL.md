@@ -28,7 +28,9 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
    each undoable. Nothing in the notes for this game, or stuck? `fps radar --discover`, then search the web for
    "<game> performance fix", "<engine> <symptom> fix" and the game's PCGamingWiki page (the scan prints the link).
 6. **Shrink.** Drop changes one by one and keep the smallest set that holds the win.
-7. **Report and remember.** The compare table, what is installed, how to undo it, what did nothing. Then write the note
+7. **Save disk space, last.** `fps compact "<game>"` estimates what Windows' own compression would save, without changing
+   anything. Worth it: say so, `--apply`, and measure once more. Slower? Undo it. (Note `compress-files`.)
+8. **Report and remember.** The compare table, what is installed, how to undo it, what did nothing. Then write the note
    (*Remembering*). A failed attempt written down is worth as much as a win.
 
 Do steps 1 to 4 without asking permission: they only read. Before the first change to the game's files, say in one or

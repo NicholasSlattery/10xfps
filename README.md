@@ -62,7 +62,9 @@ Then just talk:
    Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
 5. **Climb.** PC settings, known fixes, game settings, a new graphics layer, a home-made engine patch, a new engine.
 6. **Shrink.** Keep the smallest set of changes that holds the win.
-7. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
+7. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
+   and checks that nothing got slower.
+8. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
 
 ### Why the delusional part
 Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a ridiculous number and a
@@ -150,6 +152,7 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
 | `look` | does it still look the same? Butteraugli on screenshots, with a heatmap |
 | `apply` `snapshot` `manual` `changes` `undo` | change things and take them back |
+| `compact` | how much smaller the game could be on disk; `--apply` does it, `undo` reverts it |
 | `storage` `clean` `uninstall` | how much disk it uses; free it now; remove everything |
 | `vet` `get` | check a repo; download one release file with its checksum verified |
 | `radar` | newer versions, and fixes nobody has written up |

@@ -11,7 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import Fail, __version__, bench, caps, changes, games, github, goal, hw, kb, look, scan, storage, wiki  # noqa: E402
+from tenx import Fail, __version__, bench, caps, changes, compact, games, github, goal, hw, kb, look, scan, storage, wiki  # noqa: E402
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -180,6 +180,20 @@ def do_manual(a):
     return m, f"Written down: {a.what}, {a.was} -> {a.now}. `{ME} undo {m['id']}` will tell how to put it back."
 
 
+def do_compact(a):
+    s = scan.scan(games.find(a.game))
+    if a.apply:
+        m = compact.apply(s, a.algo, a.force)
+        return {k: v for k, v in m.items() if k != "packed"}, (
+            f"{storage.human(m['before'])} -> {storage.human(m['now'])} on disk, {storage.human(m['before'] - m['now'])} saved "
+            f"({len(m['packed'])} files, {a.algo}).\nMeasure again: loading and hitches must not get worse.\nUndo: {ME} undo {m['id']}")
+    e = compact.estimate(s, a.algo)
+    L = [f"{e['game']}: {storage.human(e['on_disk'])} on disk. {a.algo} would save about {storage.human(e['saving'])} "
+         f"({e['saving'] / max(1, e['on_disk']):.0%}). Nothing was changed."]
+    L += ["It ships DirectStorage: do not compress it."] if e["directstorage"] else []
+    return {**e, "files": len(e["files"])}, "\n".join(L)
+
+
 def do_storage(a):
     r = storage.report()
     L = [f"{storage.human(r['total'])} in {r['folder']}"]
@@ -205,7 +219,7 @@ def do_changes(a):
     if a.id and len(hist) == 1 and hist[0]["kind"] == "snapshot":
         d = changes.diff(hist[0])
         return d, "\n".join(f"{k}: {', '.join(v) or 'nothing'}" for k, v in d.items())
-    data = [{k: v for k, v in m.items() if k != "listing"} for m in hist]
+    data = [{k: v for k, v in m.items() if k not in ("listing", "packed")} for m in hist]
     return data, "\n".join(f"{'undone ' if m['undone'] else 'active '} {m['id']}  {m['game']}: {m['name']}" for m in hist) or "No changes made."
 
 
@@ -345,6 +359,11 @@ def main(argv=None) -> int:
     c.add_argument("id", nargs="?", help="with --all: only this game")
     c.add_argument("--all", action="store_true", help="everything, newest first")
     c.add_argument("--force", action="store_true")
+    c = cmd("compact", do_compact, "make the game smaller on disk with Windows' own compression; without --apply it only estimates")
+    c.add_argument("game")
+    c.add_argument("--apply", action="store_true")
+    c.add_argument("--algo", choices=compact.ALGOS, default="xpress8k")
+    c.add_argument("--force", action="store_true", help="even with DirectStorage")
     cmd("storage", do_storage, "how much disk this tool uses, and for what")
     cmd("clean", do_clean, "delete downloads, caches and leftovers now")
     c = cmd("uninstall", do_uninstall, "delete everything this tool stored (undo everything first)")
