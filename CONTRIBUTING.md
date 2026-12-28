@@ -9,6 +9,15 @@ The best contribution is a note about a game you measured.
 
 Or copy a file in `skills/optimize-game/knowledge/` by hand.
 
+## Add what your machine gained
+Somebody's patch or fix is in here, and you have another graphics card, a Steam Deck, another resolution? Three runs without it, three with it, then:
+
+`fps kb result "<game>" --compare without with --what "<patch>" --settings "High, DLSS Quality"`, then `fps kb share <file>`.
+
+Each result is a file of its own, so two people never collide. The next person with a machine like yours sees it first. "Nothing gained here" is just as useful.
+
+In a game note, `## On another PC` says what to try on other machines: `- if vram<8: ...`, `- if vendor=amd+screen<2560x1440: ...`, `- if limit=cpu: ...`. Ideas are fine there, invented numbers are not.
+
 ## Evidence
 
 | Word | Means |

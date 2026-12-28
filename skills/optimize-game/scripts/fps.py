@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import (Fail, __version__, bench, caps, changes, compact, crash, display, games, github, goal, gpu, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
+from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, games, github, goal, gpu, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
                   live, look, mods, patch, profile, ready, scan, sensors, shader, storage, wiki, win)
 
 ME = f'python "{Path(__file__).resolve()}"'
@@ -102,6 +102,7 @@ def do_scan(a):
         L += ["", "Blocked, because they load code into a game with anti-cheat: " + ", ".join(n["id"] for n in found["blocked"])]
     if found["myths"]:
         L += ["", "Do not be fooled by: " + "; ".join(n["title"] for n in found["myths"])]
+    L += ["", "BEFORE THE WORK, ask the user what they want. This prints the question, with what is there and how this PC differs:", f"  {ME} options \"{a.game}\""]
     L += ["", "Built-in benchmark and frame cap: fps wiki \"<game>\"", f"  {s['links']['pcgamingwiki']}"]
     return show, "\n".join(L)
 
@@ -115,19 +116,66 @@ def do_hw(a):
     return h, "\n".join(L)
 
 
+def limit_of(name: str) -> str:
+    try:
+        kinds = [r.get("limit") for r in bench.read(name, "baseline")["runs"]]
+    except Fail:
+        return ""
+    return max(set(kinds), key=kinds.count) or ""
+
+
+def options(a, s: dict, h: dict) -> dict:
+    found = kb.candidates(set(s["facts"]) | set(h["facts"]), bool(s["anticheat"]))
+    return choose.look(s["name"], s["exe"], s["anticheat"], found, choose.machine(h, s["resolution"]), choose.target(a.for_) if a.for_ else None, limit_of(s["name"]))
+
+
+def do_options(a):
+    h = hw.read()
+    try:
+        s = scan.scan(games.find(a.game))
+    except Fail:  # not installed here: the notes can still say what is known
+        n = next((n for n in kb.search(a.game) if n["kind"] == "game"), None)
+        if not n:
+            raise
+        exe = next((x[4:] for x in n["match"] if x.startswith("exe:")), None)
+        s = {"name": n["title"], "exe": exe, "anticheat": [], "resolution": [], "facts": n["match"]}
+        print(f"{n['title']} is not installed here. This is only what the notes know.", file=sys.stderr)
+    o = options(a, s, h)
+    return {**o, "results": [{k: v for k, v in x.items() if k != "body"} for x in o["results"]]}, choose.text(o, ME, a.game, a.for_ or "")
+
+
+def do_pack(a):
+    s = scan.scan(games.find(a.game))
+    device = choose.target(a.for_) if a.for_ else (ledger.read(s["name"])["goal"] or {}).get("target")
+    if not device:
+        raise Fail("For which machine? --for steam-deck, or --for \"gpu=..., screen=...\".")
+    r = ready.pack(s, device, a.name)
+    return r, f"{r['zip']}\n" + (f"WITHOUT {r['without']}: its shaders are not on this PC yet. Start the game here once after `fps install`, then pack again.\n" if r["without"] else "") + "\nWhat it says inside:\n\n" + r["text"]
+
+
 def do_goal(a):
     s = scan.scan(games.find(a.game))
     h = hw.read()
     found = kb.candidates(set(s["facts"]) | set(h["facts"]), bool(s["anticheat"]))
-    limit = None
-    try:
-        kinds = [r.get("limit") for r in bench.read(s["name"], "baseline")["runs"]]
-        limit = bench.LIMITS.get(max(set(kinds), key=kinds.count))
-    except Fail:
-        pass
+    old = ledger.read(s["name"])["goal"] or {}
+    o, start = options(a, s, h), a.start or old.get("start")
+    if o["something"] and not start:
+        raise Fail("There is something for this game already, so the user chooses first. Nothing was set.\n\n" + choose.text(o, ME, a.game, a.for_ or ""))
+    if a.start == "finished" and not a.user_chose:
+        raise Fail("Taking over what is there and stopping is the user's choice: --user-chose \"<their words>\". They did not say that? Then --start tuned.")
+    there = o["for"] or old.get("target")
+    if there:  # the machine it is for, not the one on this desk
+        size = [int(x) for x in there["screen"].split("x")] if there.get("screen") else None
+        h = {**h, "cpu": there.get("cpu", "unknown processor"), "gpus": [{"name": there["gpu"]}], "findings": [],
+             "displays": [{"name": there["name"], "native": size, "max_hz": round(float(there.get("hz") or 60))}] if size else []}
+        s = {**s, "resolution": []}
     hz = h["displays"][0]["max_hz"] if h["displays"] else None
-    b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps)
-    text = goal.brief(s, h, found, b["complaint"], a.times, limit, ME, ask_wiki(s["name"], s["appid"]), b["fps"] if a.fps else None)
+    b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps, start=a.start, chose=a.user_chose, quality=a.quality, target=o["for"])
+    if start == "finished":
+        text = goal.finished(s, b["chose"], b["quality"], o["patches"], o["fixes"], there)
+        return {"brief": text, "goal": b}, text
+    text = goal.brief(s, h, found, b["complaint"], a.times, bench.LIMITS.get(limit_of(s["name"])), ME, ask_wiki(s["name"], s["appid"]), b["fps"] if a.fps else None, b["quality"], start or "",
+                      o["differences"] + [f"Idea: {x}" for x in o["hints"]] + [f"Idea, if {x}: {y}" for x, y in o["if_so"]], there)
     return {"brief": text, "goal": b}, text
 
 
@@ -144,9 +192,13 @@ def do_install(a):
     s = scan.scan(games.find(a.game))
     r = ready.install(s, a.name)
     L = [f"{r['name']} is in {s['name']}, with {', '.join(f'{k}={v}' for k, v in r['values'].items())}.", *(f"  {x}" for x in r["proof"])]
+    if r["version"] == "moved":
+        L.append("Your version of the game is another one than it was measured on. Every place it changes was found in yours, with the same code around it, but nobody has run it there yet: read its log after the first start, and look at the picture.")
     if r["missing"]:
         L += [f"ONE PART IS STILL MISSING ({r['missing']}), so expect less than that number. It needs shaders made from your own copy of the game, and the first start hands them over:",
               f"  1. start the game, wait for the main menu, close it\n  2. run this again: {ME} install \"{a.game}\""]
+    elif r["unseen"]:
+        L.append("The part made from your game's shaders covers the settings the game has run with so far. After a change of quality in the menu (Ultra to Extreme, for example) play once and run this again. Until then it steps aside at those settings, and the log says so.")
     return r, "\n".join(L + [f"Its log, once the game runs: {r['log']}", f"Out again: {ME} undo {r['id']}"])
 
 
@@ -174,6 +226,12 @@ def do_look(a):
         return ", ".join(f"{n:.2f} (worst spot {p:.1f})" for p, n in xs)
     return r, "\n".join([f"Picture: {r['verdict'].upper()}. {r['why']}", f"  unchanged shots against each other: {line(r['noise'])}",
                          f"  before against after:               {line(r['change'])}", f"  heatmap: {r['heatmap']}"] + r["notes"])
+
+
+def choose_on(name: str, on: str | None) -> str:
+    """The machine these numbers come from, by the name its goal gave it."""
+    t = (ledger.read(name)["goal"] or {}).get("target") or {}
+    return "" if not on else t["id"] if on == t.get("id") else choose.target(on)["id"]
 
 
 def do_bench(a):
@@ -207,7 +265,7 @@ def do_bench(a):
     if a.what == "import":
         for f in a.files:
             for m in bench.load_all(Path(f), a.process):
-                bench.save(g["name"], a.label, m, a.scene)
+                bench.save(g["name"], a.label, m, a.scene, on=choose_on(g["name"], a.on))
                 out.append(m)
     else:
         exe = a.process or exe_of(scan.scan(g))
@@ -261,7 +319,11 @@ def do_apply(a):
     if not a.dry_run:
         ledger.need_goal(s["name"], a.game)
         ledger.touch(s["name"])
-        if a.ini and not (trade or a.same_picture):
+        if a.as_chosen:
+            if trade or a.put:
+                raise Fail("--as-chosen is for the game's own quality settings (--ini), and nothing else in the same step.")
+            ledger.as_chosen(s["name"])
+        if a.ini and not (trade or a.same_picture or a.as_chosen):
             raise Fail("Does this setting change the picture? Say so: --same-picture, or --trade \"<what gets worse>\". Not sure? Then it is a trade until `fps look` says otherwise.")
         on = [x for x in a.ini if x.rpartition("=")[2].strip().lower() not in ("0", "false", "off", "none")]
         if made := ledger.looks_like_trade([Path(p).name for x in a.put for p in x.split("=") if p] + on):
@@ -389,9 +451,12 @@ def do_gpu(a):
 
 
 def do_manual(a):
-    if not (a.trade or a.same_picture):
-        raise Fail("Does it change the picture? --same-picture, or --trade \"<what gets worse>\".")
+    if not (a.trade or a.same_picture or a.as_chosen):
+        raise Fail("Does it change the picture? --same-picture, or --trade \"<what gets worse>\". Setting the quality the user chose, before the first run: --as-chosen.")
     g = games.find(a.game)
+    if a.as_chosen:
+        ledger.as_chosen(g["name"])
+        a.trade = ledger.looks_like_trade([a.what])
     if a.trade:
         s = scan.scan(g)
         ledger.need_goal(g["name"], a.game)
@@ -850,6 +915,17 @@ def do_kb(a):
     if a.what == "share":
         url = kb.share_url(Path(a.args[0]))
         return {"url": url}, f"Show the user the note, then this link. They read it and click; nothing is sent before that:\n{url}"
+    if a.what == "result":
+        s = scan.scan(games.find(" ".join(a.args)))
+        if not a.compare or not a.settings:
+            raise Fail("Needs --compare <before> <after> and --settings \"<quality, upscaler, what else matters>\". --what <name of the patch or fix>, --trade if the picture got worse.")
+        t = bench.compare(s["name"], *a.compare)
+        kept = (ledger.read(s["name"])["goal"] or {}).get("target") or {}
+        h = hw.read()
+        m = choose.machine(h, s["resolution"]) if not t["on"] else kept if kept.get("id") == t["on"] else choose.target(t["on"])
+        note = next(iter(kb.candidates(set(s["facts"]) | set(h["facts"]), False)["games"]), None)
+        p = kb.result(note["id"] if note else "-".join("".join(c if c.isalnum() else " " for c in s["name"].lower()).split()), s["name"], m, t, a.of or a.compare[1], a.settings, a.trade or "")
+        return {"path": str(p)}, f"{p.read_text('utf-8')}\nSaved: {p}\nIt helps the next one with such a machine, also when it says that nothing was gained. Offer the user to share it: {ME} kb share \"{p}\""
     n = kb.sync()
     return {"synced": n}, f"{n} notes synced."
 
@@ -873,6 +949,7 @@ def main(argv=None) -> int:
         c.add_argument("--same-picture", action="store_true", help="the picture stays as it is")
         c.add_argument("--trade", metavar="WHAT", help="what gets worse in the picture, or: generated frames. Locked until quit-check passes")
         c.add_argument("--user-asked", metavar="WORDS", help="the user asked for exactly this: their words")
+        c.add_argument("--as-chosen", action="store_true", help="this brings the game to the quality from `goal --quality`; only before the first measurement")
     cmd("games", do_games, "list installed games (Steam, Epic, GOG, Ubisoft, Xbox)")
     c = cmd("scan", do_scan, "what a game is made of, and which known fixes match it")
     c.add_argument("game", help="name, folder or exe")
@@ -883,6 +960,17 @@ def main(argv=None) -> int:
     c.add_argument("--complaint", help="what the user said is wrong, in their words")
     c.add_argument("--times", default="10x")
     c.add_argument("--fps", type=float, help="the frame rate to reach; without it, what the screen can show")
+    c.add_argument("--quality", choices=choose.QUALITY, help="the picture quality the user wants to play at; set before the first measurement")
+    c.add_argument("--start", choices=list(choose.STARTS), help="what the user chose: " + "; ".join(f"{k} = {v}" for k, v in choose.STARTS.items()))
+    c.add_argument("--user-chose", metavar="WORDS", help="with --start finished: their own words")
+    c.add_argument("--for", dest="for_", metavar="MACHINE", help="it is for another machine: steam-deck, or \"gpu=..., vram=8, screen=1920x1080, hz=144\"")
+    c = cmd("options", do_options, "before the work: what is there for this game, how this PC differs from where it was measured, and what to ask the user")
+    c.add_argument("game")
+    c.add_argument("--for", dest="for_", metavar="MACHINE", help="another machine: steam-deck, or \"gpu=..., vram=8, screen=1920x1080, hz=144\"")
+    c = cmd("pack", do_pack, "the finished patch as a zip for another machine, such as a Steam Deck, with the steps in it")
+    c.add_argument("game")
+    c.add_argument("--for", dest="for_", metavar="MACHINE")
+    c.add_argument("--name", help="which patch, if there are several")
     c = cmd("bench", do_bench, "record frame times and compare them honestly")
     b = c.add_subparsers(dest="what", required=True)
     b.add_parser("setup", parents=[common], help="download PresentMon and explain the one-time permission")
@@ -891,6 +979,7 @@ def main(argv=None) -> int:
         x.add_argument("game")
         if name == "import":
             x.add_argument("files", nargs="+", help="PresentMon, CapFrameX or MangoHud CSV files")
+            x.add_argument("--on", metavar="MACHINE", help="recorded on another machine: steam-deck, ...")
         else:
             x.add_argument("--runs", type=int, default=3)
             x.add_argument("--seconds", type=int, default=60)
@@ -914,7 +1003,8 @@ def main(argv=None) -> int:
     c = cmd("install", do_install, "put a finished, measured patch into the game: one command, with undo. Now for: " + ", ".join(patch.ready().values()))
     c.add_argument("game")
     c.add_argument("--name", help="which one, if there are several")
-    cmd("preflight", do_preflight, "what to ask the user once before the first start: charger, recording, overlays, memory")
+    c = cmd("preflight", do_preflight, "what to ask the user once before the first start: charger, recording, overlays, memory")
+    c.add_argument("game", nargs="?", help="not needed: it looks at the PC")
     c = cmd("mods", do_mods, "mods and bug fixes other people already made for this game, each judged")
     c.add_argument("game")
     c = cmd("look", do_look, "does it still look the same? Butteraugli on screenshots")
@@ -1129,10 +1219,13 @@ def main(argv=None) -> int:
     c = cmd("radar", do_radar, "newer versions of known fixes, and new fixes nobody has written up yet")
     c.add_argument("--discover", action="store_true")
     c.add_argument("--days", type=int, default=90)
-    c = cmd("kb", do_kb, "the knowledge base: search, show, new, check, share, sync")
-    c.add_argument("what", choices=["search", "show", "new", "check", "share", "sync"])
+    c = cmd("kb", do_kb, "the knowledge base: search, show, new, result, check, share, sync")
+    c.add_argument("what", choices=["search", "show", "new", "result", "check", "share", "sync"])
     c.add_argument("args", nargs="*")
-    c.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="for `new`: put this comparison in the note")
+    c.add_argument("--compare", nargs=2, metavar=("BEFORE", "AFTER"), help="for `new` and `result`: the two labels")
+    c.add_argument("--what", dest="of", metavar="PATCH", help="for `result`: what was in the game")
+    c.add_argument("--settings", help="for `result`: quality, upscaler, what else matters")
+    c.add_argument("--trade", metavar="WHAT", help="for `result`: what got worse in the picture")
     a = p.parse_args(argv)
     try:
         data, text = a.fn(a)

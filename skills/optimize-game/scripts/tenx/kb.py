@@ -12,14 +12,16 @@ from pathlib import Path
 
 from . import REPO, SKILL_DIR, Fail, home
 
-KINDS = {"fix": "fixes", "game": "games", "myth": "myths"}
+KINDS = {"fix": "fixes", "game": "games", "myth": "myths", "device": "devices", "result": "results"}
 LEVELS = {"win": ("high", "medium", "low", "none", "varies"), "risk": ("low", "medium", "high"),
           "evidence": ("measured", "reported", "contested", "untested"), "loads_code": ("yes", "no"),
           "visuals": ("same", "changes", "optional"), "bottleneck": ("cpu", "gpu", "stutter", "memory", "loading", "any")}
 REQUIRED = {"fix": ("id", "kind", "title", "match", "bottleneck", "win", "risk", "evidence", "loads_code", "visuals",
                     "checked", "source"),
             "game": ("id", "kind", "title", "match", "evidence", "checked", "source"),
-            "myth": ("id", "kind", "title", "evidence", "checked", "source")}
+            "myth": ("id", "kind", "title", "evidence", "checked", "source"),
+            "device": ("id", "kind", "title", "names", "gpu", "cpu", "cores", "screen", "hz", "os", "evidence", "checked", "source"),
+            "result": ("id", "kind", "title", "game", "what", "gpu", "screen", "os", "settings", "scene", "before", "after", "runs", "evidence", "checked", "source")}
 FACT = re.compile(r"^(engine|api|maybe-api|dll|exe|bits|store|appid|anticheat|laa|gpu|os|laptop|name|any):\S+$")
 PRIVATE = [(re.compile(r"[A-Za-z]:\\Users\\(?!<|%)[^\\\s]+", re.I), "a Windows user folder"),
            (re.compile(r"/(?:home|Users)/(?!<)[\w.-]+"), "a home folder"),
@@ -121,10 +123,21 @@ def check(path: Path, strict_private: bool = True) -> list[str]:
         bad += [f"match: cannot read {p!r}" for p in rule.split("+") if not FACT.match(p.lstrip("!"))]
     if n.get("checked") and not re.fullmatch(r"\d{4}-\d\d-\d\d", n["checked"]):
         bad.append("checked must be YYYY-MM-DD")
-    if n.get("evidence") == "measured" and not re.search(r"\d", n["body"]):
+    if n.get("evidence") == "measured" and kind != "result" and not re.search(r"\d", n["body"]):
         bad.append("evidence is 'measured' but the note has no numbers")
-    if "TODO" in n["body"]:
+    if any("TODO" in v for k, v in n.items() if isinstance(v, str) and k != "path"):
         bad.append("still has TODO in it")
+    if kind == "result":
+        bad += [f"{k}: {n[k]!r} is not a number above 0" for k in ("before", "after", "runs", "low1_before", "low1_after") if n.get(k) and not (re.fullmatch(r"\d+(\.\d+)?", n[k]) and float(n[k]) > 0)]
+        if n.get("evidence") == "measured" and re.fullmatch(r"\d+", n.get("runs") or "") and int(n["runs"]) < 3:
+            bad.append("measured needs 3 runs or more on each side")
+    if kind == "game":
+        from . import choose
+        for rule, _ in choose.hints(n):
+            try:
+                choose.holds(rule, {})
+            except Fail as e:
+                bad.append(f"On another PC: {e}")
     if strict_private:
         bad += [f"contains {what}: remove it" for rx, what in PRIVATE if rx.search(path.read_text("utf-8"))]
     return [f"{path.name}: {b}" for b in bad]
@@ -174,6 +187,24 @@ def new(scan: dict, hw: dict | None, table: str) -> Path:
     return path
 
 
+def result(game: str, name: str, m: dict, table: dict, what: str, settings: str, trade: str) -> Path:
+    """One measurement on one machine, as a file of its own: so results of many people never get in each other's way."""
+    from . import choose
+    rows = {r["metric"]: r for r in table["rows"]}
+    fps, low = rows["Average fps"], rows["1% low fps"]
+    if fps["verdict"] in ("not comparable", "not enough runs"):
+        raise Fail(f"That is no result yet: {fps['verdict']}. `fps bench compare` says why.")
+    slug = re.sub(r"[^a-z0-9]+", "-", f"{game} {choose.short(m.get('gpu', ''))} {m.get('screen', '')} {what} {'trade' if trade else ''}".lower()).strip("-")
+    path = home() / "knowledge/results" / f"{slug}.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    head = {"id": slug, "kind": "result", "title": f"{name} on {choose.short(m.get('gpu', ''))}: {what}", "game": game, "what": what, **{k: m[k] for k in (*choose.KEYS, "handheld", "shared") if m.get(k)},
+            "settings": settings, "scene": table["scene"] or "TODO", "before": fps["before"], "after": fps["after"], "low1_before": low["before"], "low1_after": low["after"], "runs": min(table["runs"]),
+            **({"trade": trade} if trade else {}), "evidence": "measured", "checked": time.strftime("%Y-%m-%d"), "source": "own measurements"}
+    path.write_text("---\n" + "".join(f"{k}: {' '.join(str(v).split())}\n" for k, v in head.items()) + f"---\n\nVerdict: average {fps['verdict']}, 1% low {low['verdict']}. "
+                    f"Limit before: {', '.join(table['limit_before']) or 'not known'}, after: {', '.join(table['limit_after']) or 'not known'}.\n", "utf-8", newline="\n")
+    return path
+
+
 def share_url(path: Path) -> str:
     """GitHub's own new-file page, prefilled. It forks and opens the pull request; the user reads it and clicks."""
     problems = check(path)
@@ -198,7 +229,7 @@ def sync(url: str | None = None) -> int:
         raise Fail(f"Could not sync from {url}: {e}") from e
     n = 0
     for name in z.namelist():
-        m = re.search(r"/knowledge/(fixes|games|myths)/([a-z0-9-]+\.md)$", name)
+        m = re.search(r"/knowledge/(fixes|games|myths|devices|results)/([a-z0-9-]+\.md)$", name)
         if not m:
             continue
         dest = home() / "synced" / m[1] / m[2]

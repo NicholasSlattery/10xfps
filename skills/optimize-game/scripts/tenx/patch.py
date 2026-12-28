@@ -227,10 +227,11 @@ def compile_patch(folder: Path, out: str, bits: int, defines: dict) -> Path:
     return cl(folder, src, out, bits, defines)
 
 
-def write_shaders(folder: Path, entries: list[tuple[str, str, bytes | None]]) -> None:
-    """shaders.inc for templates/shaders.h: (key, hash of the game's shader, our version). None instead of a version: only save the original."""
+def write_shaders(folder: Path, entries: list[tuple], roles: dict[str, int] | None = None) -> None:
+    """shaders.inc for templates/shaders.h: (key, hash of the game's shader, our version). None instead of a version: only save the original.
+    roles: {hash: number}, for shaders that only work together. Two with the same number are the same step at different settings."""
     L = [f"static const BYTE sx_{h}[{len(b)}] = {{{','.join(map(str, b))}}};" for _, h, b in entries if b]
-    L.append("static const Changed changed[] = {" + ", ".join(f'{{"{k}", 0x{h}ull, ' + (f"sx_{h}, sizeof sx_{h}}}" if b else "NULL, 0}") for k, h, b in entries) + "};")
+    L.append("static const Changed changed[] = {" + ", ".join(f'{{"{k}", 0x{h}ull, ' + (f"sx_{h}, sizeof sx_{h}" if b else "NULL, 0") + f", {(roles or {}).get(h, -1)}}}" for k, h, b in entries) + "};")
     (folder / "shaders.inc").write_text("\n".join(L) + "\n", "utf-8")
 
 

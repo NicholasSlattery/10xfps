@@ -993,6 +993,22 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
                 log = exe.parent / f"{own}.log"
                 said = log.read_text("utf-8", "replace") if log.is_file() else "no log"
                 expect("a finished patch brings its changed shader along, and says that it is used", p.poll() is None and "shader 1 of 1 in place" in said and "not used yet: none" in said, said.strip().splitlines()[-1])
+                p.kill()
+                p.wait()
+                changes.undo(m["id"], force=True)
+                ours, cheap = (where / "replace" / f"{dear}.cso").read_bytes(), steps[1]["step"].rsplit(":", 1)[-1]
+                for title, second, want in (("shaders that belong together are used while all of them are", cheap, "all of its shaders are in use"), ("half a set is never used", "00000000000000aa", "NOT in use")):
+                    patch.write_shaders(home() / "patches" / own, [("shaders", dear, ours), ("shaders", second, ours)], {dear: 0, second: 1})
+                    built = patch.build(own)
+                    m = changes.apply(scanned, own, [built["dll"], built["ini"]], [], leaves=[f"{own}.log"])
+                    p = subprocess.Popen([str(exe), card, "0"], cwd=exe.parent, stdout=subprocess.DEVNULL)
+                    procs.append(p)
+                    time.sleep(12)
+                    said = log.read_text("utf-8", "replace") if log.is_file() else "no log"
+                    expect(title, p.poll() is None and want in said and ("NOT in use" in said) == ("NOT" in want), said.strip().splitlines()[-1])
+                    p.kill()
+                    p.wait()
+                    changes.undo(m["id"], force=True)
     finally:
         for x in procs:
             x.kill()

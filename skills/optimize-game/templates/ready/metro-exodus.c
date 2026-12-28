@@ -1,10 +1,18 @@
 /* game: metroexodus.exe
  * build: 6a9047de
  * recipe: metro_light
- * best: sun_shadow=2 grass_zones=1 grass_hidden=1 rt_half=1 tlas_rest=1 light_half=1
- * proof: 82.8 to 101.7 fps (+23%), 1% low 60.3 to 70.8, 3 runs a side, same picture. RTX 4060 laptop, 2560x1440, standing still at the lake of the real level m3\12_valley
+ * best: real_detail=1 sun_shadow=2 grass_zones=1 grass_hidden=1 rt_half=1 tlas_rest=1 light_half=1
+ * part: sun_shadow | gpu | +10 to +12%, single runs | the far zones of the sun shadow take turns
+ * part: grass_zones | gpu | +3%, single runs | grass goes only into the shadow zones it can touch
+ * part: grass_hidden | gpu | about +1%, single runs | grass behind hills and rocks is left out
+ * part: rt_half | gpu | +1%, single runs | the probes of the bounced light every second frame
+ * part: tlas_rest | gpu | +1 to +2%, single runs | the ray tracing structures every second frame
+ * part: light_half | gpu | +5%, single run | the bounced light is traced every second frame and carried along in between
+ * proof: 73.9 to 91.6 fps (+24%), 1% low 50.7 to 60.6, 4 to 6 runs a side, same picture. RTX 4060 laptop, 2560x1440, Ultra, the game's own benchmark with the detail distance of the real game
  * proof: nobody has played a whole evening with it yet. Look at a moving torch and at opened doors: there the light may trail
  * ini: ; Metro Exodus Enhanced Edition: draws and traces less for the same picture
+ * ini: ; the built-in benchmark draws 50 times the detail distance of the real game. 1 = the same as in the real game. Changes nothing outside the benchmark
+ * ini: real_detail=0
  * ini: ; sun shadow: 2 = the most speed, 1 = careful (everything within 15 m is redrawn every frame), 0 = off
  * ini: sun_shadow=0
  * ini: ; grass: draw a clump only into the shadow zones it can touch
@@ -30,7 +38,7 @@
  * shadow that is three frames old is still in the right place. After a fast turn, a jump or a loading screen all zones are drawn again. */
 #include <math.h>
 
-#define BUILD 0x6a9047de     /* the exe's time stamp; every address below belongs to it */
+#define BUILD 0x6a9047de     /* the exe's time stamp. The addresses below are those of this version; `fps install` looks up where they are in yours */
 #define SLICE 0xb0           /* a zone's data: +0x14 its crop (x, y, width, height inside its own quarter), +0x30 its matrices */
 #define CASTERS 0x250        /* a zone's lists: +0x530 and +0x534 "still busy", +0x554 number of see-through things */
 #define MARK 0x2a5c0000u
@@ -53,6 +61,8 @@ static RECT quarter(int zone) {
 /* Works out a zone's matrices and starts looking for what casts a shadow there. Called for 3, 2, 1, 0: the first call decides. */
 static void my_spawn(BYTE *sun, int zone) {
     if (zone == 3) {
+        float *detail = (float *)(base + 0x164e138); /* r_lod: the game uses 1, the map of the benchmark sets 50 */
+        if (on("real_detail") && *detail > 1.f) *detail = 1.f;
         const float *at = (float *)(base + 0x27c0560), *dir = (float *)(base + 0x27c0570); double t = now_ms(); int level = on("sun_shadow");
         int plan = *(int *)(base + 0x164f2e0) || level < 1 || level > 2 ? 0 : plans[level][turn++ & 3]; /* r_sun_4vp draws all zones at once: leave it alone */
         if (t - last_ms > 100) memset(good, 0, sizeof good); /* no sun for a while: the sheet may hold anything */
@@ -448,6 +458,8 @@ static void rtMyProcess(BYTE *self) {
     if (!ok) { rtMismatch(); return; }
     rt.have = 1; rt.missed = rt.rest;
 }
+/* A call (e8) or jump (e9) to exactly there? */
+static int goes(const BYTE *at, BYTE how, const BYTE *to) { INT32 rel; memcpy(&rel, at + 1, 4); return *at == how && at + 5 + rel == to; }
 static void install_probes(void) {
     static const struct { DWORD rva; int len; const char *bytes; void *hook, *real; } h[] = {
         {0xdc1290,9,"\x40\x55\x53\x57\x48\x8d\x6c\x24\x80",(void *)rtMyAnimate,&rtAnimate},
@@ -456,9 +468,9 @@ static void install_probes(void) {
         {0xe40450,8,"\x48\x8b\xc4\x53\x48\x83\xec\x70",(void *)rtMyProcess,&rtProcess}
     };
     if (memcmp(base+0xd71f70,"\x40\x57\x48\x83\xec\x20",6) ||
-        memcmp(base+0xe21c21,"\xe8\xea\xdf\x01\x00",5) ||
-        memcmp(base+0xe21c61,"\xe9\xda\xe3\x01\x00",5) ||
-        memcmp(base+0xe1ea89,"\xe8\xc2\x19\x02\x00",5) ||
+        !goes(base+0xe21c21,0xe8,base+0xe3fc10) ||
+        !goes(base+0xe21c61,0xe9,base+0xe40040) ||
+        !goes(base+0xe1ea89,0xe8,base+0xe40450) ||
         memcmp(base+0xe41284,"\xc7\x04\x91\x1b\x00\x00\x70\xc7\x44\x91\x04\x3c\x00\x00\x00",15)) {
         say("rt_half: NOT active, the code is not what was expected"); return;
     }
@@ -480,10 +492,10 @@ static void install(void) {
         {0xe2db60, 7, "\x48\x8b\xc4\x48\x89\x58\x08", (void *)my_spawn, &real_spawn}};
     HMODULE game = GetModuleHandleA(NULL); IMAGE_NT_HEADERS *nt;
     base = (BYTE *)game; nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)game)->e_lfanew);
-    if (nt->FileHeader.TimeDateStamp != BUILD) { say("NOT active, another version of the game"); return; }
+    if (nt->FileHeader.TimeDateStamp != BUILD) { say("NOT active, the game was updated: run fps install again"); return; }
     install_grass();
     detour("+fog_half", base + 0xe0dc00, "\x48\x8b\xc4\x88\x50\x10", 6, (void *)my_fog, &of_real_fog);
-    patch("engine_tsr", base + 0xdce53c, "\x74\x07\xe8\xad\x39", "\xeb\x07\xe8\xad\x39", 5); /* je -> jmp: past DLSS, as when the card has none */
+    patch("engine_tsr", base + 0xdce53c, "\x74\x07\xe8", "\xeb\x07\xe8", 3); /* je -> jmp: past DLSS, as when the card has none */
     install_probes();
     for (int i = 0; i < 5; i++) if (memcmp(base + hooks[i].at, hooks[i].code, hooks[i].len)) { say("sun_shadow: NOT active, the code is not what was expected"); return; }
     if (memcmp(base + 0x40f315, "\xff\x90\x80\x01\x00\x00", 6)) { say("sun_shadow: NOT active, the code is not what was expected"); return; }

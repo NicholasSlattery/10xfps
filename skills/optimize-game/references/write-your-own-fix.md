@@ -204,7 +204,11 @@ exception, never change the code to look different to it.
 
 ### For everybody with this game
 A patch that was proven can be put into `templates/ready/<name>.c`, and `fps install "<game>"` then builds it on anyone's PC. Its head says which exe and version it is for, which keys were proven
-(`best:`), what was measured where (`proof:`) and the lines of its ini. Other versions are refused. Changed shaders contain the game's own code, so they are never shipped: write a recipe
+(`best:`), what each part does and gave alone (`part: key | side | alone | what`, so that somebody with another machine sees what fits), what was measured where (`proof:`) and the lines of its ini. 
+
+Addresses belong to one version, and games get updates. `python tools/make_places.py <name> <exe>` (in the repository, on your PC only) writes `<name>.places.json`: how to find every address of the patch again by the shape of the
+functions around it, without a byte of the game's code. `fps install` looks them up in the user's own exe. All found: it builds the patch for that version and says that nobody ran it there yet. One function changed by an update: it refuses.
+Name in a comment (`0x…`) every function whose layout your code relies on, then it is checked as well. Compare calls by where they go, not by their bytes. Changed shaders contain the game's own code, so they are never shipped: write a recipe
 (`scripts/tenx/recipes/`) that makes them from the user's own copy of the game, with only your own lines in it. `metro-exodus.c` and `metro_light.py` are the example.
 
 ## 4. Prove it is right, not just fast

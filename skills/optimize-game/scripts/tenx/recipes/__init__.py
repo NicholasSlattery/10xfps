@@ -1,7 +1,9 @@
 """Recipes: changed versions of a game's shaders, made on the user's own PC from the user's own copy of the game. Only our own lines are in here.
 A changed shader is a changed copy of the game's code, so it is never shipped and never leaves that PC.
 
-A recipe is a module with KEY (its key in the patch's ini), HASHES (the game's shaders it needs) and make(folder of originals, work folder)."""
+A recipe is a module with KEY (its key in the patch's ini), HASHES (the game's shaders it knows), ROLES
+(which step of the frame each one is, in order; the same step at other settings has the same number) and make(folder of originals, work folder), which
+makes those that are there. A set is only used while the game uses every step of it."""
 from __future__ import annotations
 
 import re

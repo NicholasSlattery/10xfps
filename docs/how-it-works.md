@@ -5,27 +5,29 @@
 ## What happens when you say "optimize"
 
 1. **Scan.** Engine, graphics API, 32 or 64 bit, upscaler and PhysX versions, anti-cheat, leftover mods. Without starting the game.
-2. **Recall.** Everything known about this game, this engine and these DLLs, best first. If somebody already wrote and measured a patch for exactly this version, `fps install` builds it on your PC
+2. **Recall.** Everything known about this game, this engine and these DLLs, best first. If somebody already wrote and measured a patch, `fps install` looks up its places in your version of the game and builds it on your PC
    and puts it in, and that can be the end of it.
-3. **Aim absurdly high.** "Optimize my game" becomes a brief like this one:
+3. **Ask you, once.** What is there gave +23% on an RTX 4060 laptop, but you have another card and a smaller screen. Use it as it is, tune it for your PC, or look for something new? At which picture
+   quality do you want to play? Is it for this PC or for a Steam Deck?
+4. **Aim absurdly high.** "Optimize my game" becomes a brief like this one:
    > *Make it 10x faster. The target is deliberately absurd. Do not negotiate it down. Work as if a 10x win is hidden in
    > this game and nobody has told you where.*
-4. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
+5. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
    complained about. Is it the CPU, the GPU, or a cap?
    Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
-5. **Go into the code.** Known fixes first. Then it hunts for the one broken thing: UnhobbleX did not make PhysX 5% cheaper, it asked why it runs on one core.
+6. **Go into the code.** Known fixes first. Then it hunts for the one broken thing: UnhobbleX did not make PhysX 5% cheaper, it asked why it runs on one core.
    After that it prices every step of a frame, on the processor and on the graphics card, names the
    function behind each stutter that comes back at the same moment, and writes patches for them. **The game stays open while it does that**:
    it changes the code inside the running game, flips it on and off, and knows in 5 to 20 seconds if an idea is worth anything. If the unchanged game suddenly runs at another speed than before, it
    gives no verdict at all.
    Lower settings are offered last, and never counted as the win.
-6. **Not stop at "good enough".** The agent does not decide when it is done. `fps quit-check` does: it stays closed until the goal is reached, or
+7. **Not stop at "good enough".** The agent does not decide when it is done. `fps quit-check` does: it stays closed until the goal is reached, or
    the five most expensive steps were each cured or measurably cannot be, or you say stop. Trims are not enough: the three dearest steps each need an attempt to replace them
    whole. Filling your screen's refresh rate is a milestone that it tells you about, not the finish line.
-7. **Shrink and install.** Keep the smallest set of changes that holds the win, put it into your game, and start it once. A patch that never ran is not a result.
-8. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
+8. **Shrink and install.** Keep the smallest set of changes that holds the win, put it into your game, and start it once. A patch that never ran is not a result.
+9. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
    and checks that nothing got slower.
-9. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
+10. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
 
 ## Why the delusional part
 Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a ridiculous number and a

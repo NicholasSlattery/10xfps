@@ -202,12 +202,15 @@ def runs_dir(game: str) -> Path:
     return d
 
 
-def save(game: str, label: str, m: dict, scene: str | None, installed: list[str] | None = None, trade: bool = False, built_in: bool = False) -> None:
-    """`installed`: the changes in the game during this run, so that a comparison can say what it compares."""
+def save(game: str, label: str, m: dict, scene: str | None, installed: list[str] | None = None, trade: bool = False, built_in: bool = False, on: str = "") -> None:
+    """`installed`: the changes in the game during this run, so that a comparison can say what it compares. `on`: another machine, if it was not this PC."""
     path = runs_dir(game) / f"{label}.json"
     data = json.loads(path.read_text("utf-8")) if path.is_file() else {"game": game, "label": label, "runs": []}
     if scene and data.get("scene") and scene != data["scene"]:
         raise Fail(f"Label {label!r} was recorded in the scene {data['scene']!r}. Use the same scene or a new label.")
+    if data["runs"] and data.get("on", "") != on:
+        raise Fail(f"Label {label!r} was recorded on {data.get('on') or 'this PC'}, these runs are from {on or 'this PC'}. Use a new label.")
+    data["on"] = on
     data["scene"] = scene or data.get("scene")
     if installed is not None:
         if data["runs"] and "installed" in data and sorted(data["installed"]) != sorted(installed):
@@ -256,6 +259,8 @@ def compare(game: str, before: str, after: str) -> dict:
     notes = []
     if a.get("scene") != b.get("scene"):
         notes.append(f"Different scenes ({a.get('scene')!r} and {b.get('scene')!r}): these numbers are not comparable.")
+    if a.get("on", "") != b.get("on", ""):
+        notes.append(f"Two different machines ({a.get('on') or 'this PC'} and {b.get('on') or 'this PC'}): these numbers are not comparable.")
     ia, ib = a.get("installed"), b.get("installed")
     if ia is not None and ib is not None:
         more, less = [x for x in ib if x not in ia], [x for x in ia if x not in ib]
@@ -283,5 +288,5 @@ def compare(game: str, before: str, after: str) -> dict:
     notes += extra
     if any(r.get("generated_frames_ignored") for x in (a, b) for r in x["runs"]):
         notes.append("Generated frames were left out: these are frames the game really rendered.")
-    return {"game": game, "scene": a.get("scene"), "before": before, "after": after, "runs": [len(a["runs"]), len(b["runs"])],
+    return {"game": game, "scene": a.get("scene"), "before": before, "after": after, "on": a.get("on", ""), "runs": [len(a["runs"]), len(b["runs"])],
             "rows": rows, "limit_before": sorted(la), "limit_after": sorted(lb), "notes": notes}

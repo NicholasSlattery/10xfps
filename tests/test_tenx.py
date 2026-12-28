@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, profile, ready, scan, sensors, storage, wiki, win  # noqa: E402
+from tenx import Fail, bench, caps, changes, choose, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, places, profile, ready, scan, sensors, storage, wiki, win  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -1245,6 +1245,9 @@ static void install(void) { detour("+x", 0, "", 5, table[0].f, 0); }
 
 class Install(Base):
     def game_of(self, stamp=0x6A9047DE):
+        idle = mock.patch.object(win, "is_running", return_value=False)  # the real one may be open on this PC
+        idle.start()
+        self.addCleanup(idle.stop)
         exe = self.game / "MetroExodus.exe"
         fake_exe(exe, ["winmm.dll", "d3d12.dll"])
         b = bytearray(exe.read_bytes())
@@ -1260,11 +1263,46 @@ class Install(Base):
             self.assertLessEqual(set(a["best"]), set(keys))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
-    def test_another_version_is_left_alone(self):
+    def test_a_version_it_does_not_fit_is_left_alone(self):
         self.game_of(1)
         code, _, err = cli("install", str(self.game))
-        self.assertEqual((code, "another version" in err), (1, True))
+        self.assertEqual((code, "does not fit your version" in err), (1, True), err)
         self.assertEqual(changes.history(), [])
+        self.assertIn("does NOT fit this version", cli("options", str(self.game))[1])
+
+    def test_places_are_found_again_in_another_version(self):
+        def exe(name, stamp, one, two, data, change=0):  # two functions: `one` calls `two` and reads something in `data`
+            b = bytearray(0x4000)
+            b[0:2], b[0x3C:0x40], b[0x40:0x44] = b"MZ", (0x40).to_bytes(4, "little"), b"PE\0\0"
+            struct.pack_into("<HHIIIHH", b, 0x44, 0x8664, 2, stamp, 0, 0, 240, 0)
+            struct.pack_into("<I", b, 0x40 + 80, 0x4000)
+            struct.pack_into("<II", b, 0x40 + 24 + 112 + 24, 0x3000, 24)
+            for i, (at, flags) in enumerate(((0x1000, 0x60000020), (0x2000, 0x40000040))):
+                struct.pack_into("<8sIIIIIIHHI", b, 0x40 + 264 + 40 * i, b"x", 0x1000 + i * 0x1000, at, 0x1000 + i * 0x1000, at, 0, 0, 0, 0, flags)
+            code = b"\x48\x83\xec\x28\xe8" + struct.pack("<i", two - one - 9) + b"\x8b\x05" + struct.pack("<i", data - one - 15) + bytes([0x48, 0x83, 0xC4, 0x28 + change, 0xC3])
+            b[one:one + len(code)], b[two:two + 8] = code, b"\x48\x31\xc0\x90\x90\x90\x90\xc3"
+            for i, (at, size) in enumerate(sorted(((one, len(code)), (two, 8)))):
+                struct.pack_into("<III", b, 0x3000 + 12 * i, at, at + size, 0x3800)
+            p = self.tmp / name
+            p.write_bytes(b)
+            return p
+        old = exe("old.exe", 0x11, 0x1100, 0x1200, 0x2104)
+        f = lambda at, size, holes: {"size": size, "holes": holes, "hash": places.shape(places.Image(old).b, at, at + size, holes)}  # noqa: E731
+        t = {"build": "11", "functions": {"1100": f(0x1100, 20, [5, 11]), "1200": f(0x1200, 8, [])},
+             "places": {"0x001109": [["1100", 9, None, 0]], "0x001200": [["1200", 0, None, 0], ["1100", 5, 4, 0]], "0x002100": [["1100", 11, 4, -4]]}}
+        text = "#define BUILD 0x11 /* */\nat 0x001109, 0x001200, 0x002100, not 0x7000001 or 0x1200"
+        self.assertEqual(places.move(text, old, t), (text, []))
+        new = exe("new.exe", 0x22, 0x1350, 0x1010, 0x2A40)
+        self.assertEqual(places.move(text, new, t), ("#define BUILD 0x22 /* */\nat 0x1359, 0x1010, 0x2a3c, not 0x7000001 or 0x1200", []))
+        self.assertEqual(places.move(text, exe("other.exe", 0x33, 0x1350, 0x1010, 0x2A40, 8), t), (text, ["0x001109", "0x002100"]))  # the code itself was changed
+
+    def test_every_address_of_a_ready_patch_can_be_looked_up(self):
+        for n in patch.ready():
+            source = patch.TEMPLATES / "ready" / f"{n}.c"
+            t = places.table(source)
+            self.assertEqual(t["build"], ready.about(n)["build"])
+            text = re.sub(r"0x2804e8", "", source.read_text("utf-8"))  # a distance inside an object
+            self.assertEqual({x for x in places.ADDRESS.findall(text)} - set(t["places"]), set(), "run tools/make_places.py")
 
     def test_never_with_anticheat(self):
         self.game_of()
@@ -1307,6 +1345,26 @@ class Install(Base):
         self.assertEqual([p.name for p in self.game.iterdir()], ["MetroExodus.exe"])
 
 
+    def test_a_set_of_shaders_needs_one_for_each_step(self):
+        a, b, other = (b"one", b"two", b"one at other settings")
+        with tempfile.TemporaryDirectory() as d:
+            where = Path(d)
+            h = []
+            for x in (a, b, other):
+                (where / "x").write_bytes(x)
+                h.append(ready._hash(where / "x"))
+            roles = {h[0]: 0, h[1]: 1, h[2]: 0}
+            (where / f"{h[2]}.dxbc").write_bytes(other)
+            self.assertFalse(ready._originals(where, roles))
+            (where / f"{h[1]}.dxbc").write_bytes(b"cut off")
+            self.assertFalse(ready._originals(where, roles))
+            (where / f"{h[1]}.dxbc").write_bytes(b)
+            self.assertTrue(ready._originals(where, roles))
+            patch.write_shaders(where, [("k", h[1], b"new"), ("k", h[0], None), ("alone", "00aa", b"z")], roles)
+            text = (where / "shaders.inc").read_text()
+            for x in (f'0x{h[1]}ull, sx_{h[1]}, sizeof sx_{h[1]}, 1}}', f'0x{h[0]}ull, NULL, 0, 0}}', "sizeof sx_00aa, -1}"):
+                self.assertIn(x, text)
+
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
     def test_a_blocked_file_is_said_and_nothing_stays(self):
         self.game_of()
@@ -1326,6 +1384,171 @@ class Install(Base):
         self.assertEqual([p.name for p in self.game.iterdir()], ["MetroExodus.exe"])
         with mock.patch.object(patch, "cl", lambda folder, src, out, *a, **k: folder / out):
             self.assertIn("antivirus", cli("install", str(self.game))[2])
+
+
+RTX = {"gpu": "NVIDIA GeForce RTX 4060 Laptop GPU", "vram": "8", "cores": "14", "screen": "2560x1440", "hz": "120", "os": "windows", "laptop": "yes"}
+
+
+class Choice(Base):
+    """The user is asked before the work, and told how their machine differs."""
+    game_of = Install.game_of
+
+    def goal(self, *more):
+        return cli("goal", str(self.game), "--complaint", "slow", *more)
+
+    def test_the_question_comes_first(self):
+        self.game_of()
+        code, _, err = self.goal()
+        self.assertEqual(code, 1)
+        for x in ("--start finished", "--start tuned", "--start own", "picture quality", "73.9 to 91.6"):
+            self.assertIn(x, err)
+        self.assertIsNone(ledger.read(games.find(str(self.game))["name"])["goal"])
+        code, out, err = self.goal("--start", "tuned", "--quality", "high")
+        self.assertEqual(code, 0, err)
+        self.assertIn("the first win, and the new baseline", out)
+        self.assertIn("**high**, the user's choice", out)
+        self.assertEqual(self.goal("--fps", "90")[0], 0)  # chosen once is chosen
+        self.assertEqual(ledger.read(games.find(str(self.game))["name"])["goal"]["quality"], "high")
+
+    def test_a_game_nobody_worked_on_needs_no_choice(self):
+        fake_exe(self.game / "New.exe", ["d3d11.dll"])
+        code, out, err = self.goal()
+        self.assertEqual(code, 0, err)
+        self.assertIn("Picture quality: NOT ASKED YET", out)
+
+    def test_taking_over_is_the_users_word_and_a_short_job(self):
+        self.game_of()
+        self.assertIn("--user-chose", self.goal("--start", "finished")[2])
+        code, out, _ = self.goal("--start", "finished", "--user-chose", "just use the patch", "--quality", "ultra")
+        self.assertEqual((code, "So no hunt and no lab" in out), (0, True))
+        name = games.find(str(self.game))["name"]
+        r = ledger.quit_check(name, False)
+        self.assertIn("Nothing of it is in the game yet", " ".join(r["open"]))
+        dll = self.tmp / "winmm.dll"
+        dll.write_bytes(b"MZ")
+        with mock.patch.object(changes, "history", return_value=[{"game": name, "name": "metro-exodus", "undone": False, "t": time.time_ns(), "files": [{"path": str(dll)}], "leaves": [[str(self.game), ["metro-exodus.log"], []]]}]):
+            self.assertIn("has not run with it once", " ".join(ledger.quit_check(name, False)["open"]))
+            log = self.game / "metro-exodus.log"
+            log.write_text("sun_shadow: active")
+            os.utime(log, (time.time() + 9, time.time() + 9))
+            r = ledger.quit_check(name, False)
+            self.assertTrue(r["ok"], r)
+            self.assertIn("from another machine", " ".join(r["done"]))
+            with self.assertRaisesRegex(Fail, "locked"):  # a borrowed patch does not open the door to lower settings
+                ledger.lock(name, "x", "a trade", None, False)
+
+    def test_the_chosen_quality_is_no_trade_and_no_win(self):
+        fake_exe(self.game / "New.exe", ["d3d11.dll"])
+        change = ("apply", str(self.game), "--name", "high", "--ini", "user.cfg::::quality=2", "--as-chosen")
+        self.goal()
+        self.assertIn("chose no quality", cli(*change)[2])
+        self.goal("--quality", "high")
+        self.assertEqual(cli(*change)[0], 0)
+        self.assertFalse(changes.history()[-1].get("trade"))
+        self.assertIn("generated frames", cli("apply", str(self.game), "--name", "fg", "--ini", "user.cfg::::framegen=1", "--as-chosen")[2])
+        self.assertEqual(cli("manual", str(self.game), "--what", "textures", "--was", "ultra", "--now", "high", "--as-chosen")[0], 0)
+        name = games.find(str(self.game))["name"]
+        bench.save(name, "baseline", {"avg_fps": 60, "low1_fps": 40, "low01_fps": 30, "hitches_per_min": 0, "limit": "gpu", "spots": [], "cap": None}, "s")
+        self.assertIn("measured already", cli("apply", str(self.game), "--name", "low", "--ini", "user.cfg::::quality=0", "--as-chosen")[2])
+
+    def test_what_is_different_here(self):
+        said = lambda **m: " ".join(choose.differences(RTX, {**RTX, **m}))  # noqa: E731
+        self.assertEqual(said(), "")
+        self.assertIn("another maker", said(gpu="AMD Radeon RX 6600"))
+        self.assertIn("no ray tracing hardware", said(gpu="NVIDIA GeForce GTX 1660"))
+        self.assertIn("weighs less", said(screen="1920x1080"))
+        self.assertIn("weighs more", said(screen="3840x2160"))
+        self.assertIn("textures may not fit", said(vram="6"))
+        self.assertIn("the processor may be the limit", said(cores="6"))
+        self.assertIn("A desktop", said(laptop="no"))
+        deck = " ".join(choose.differences(RTX, choose.target("Steam Deck")))
+        for x in ("another maker", "handheld", "Proton", "together"):
+            self.assertIn(x, deck)
+        self.assertNotIn("more room for textures", deck)  # that memory is the processor's as well
+
+    def test_names_of_cards(self):
+        for name, who, traces, short in (("NVIDIA GeForce RTX 4060 Laptop GPU", "nvidia", "yes", "RTX 4060 Laptop"), ("AMD Radeon RX 6600", "amd", "yes", "Radeon RX 6600"), ("AMD Radeon RX 580", "amd", "no", "Radeon RX 580"),
+                                         ("Intel(R) Arc(TM) A750 Graphics", "intel", "yes", "Arc A750"), ("Intel(R) UHD Graphics 630", "intel", "no", "UHD 630"), ("AMD Radeon RX 5700 XT", "amd", "no", "Radeon RX 5700 XT"),
+                                         ("AMD Radeon(TM) Graphics", "amd", "", "Radeon"), ("GTX 1060", "nvidia", "no", "GTX 1060")):
+            self.assertEqual((choose.vendor(name), choose.rays(name), choose.short(name)), (who, traces, short))
+        hw_ = {"cpu": "x", "os": "Windows 11", "gpus": [{"name": "Intel(R) Iris(R) Xe Graphics"}, {"name": "AMD Radeon RX 6600", "vram_mb": 8176}], "displays": []}
+        self.assertEqual((choose.machine(hw_)["gpu"], choose.machine(hw_)["vram"]), ("AMD Radeon RX 6600", "8"))
+        self.assertEqual(choose.machine({"cpu": "x", "os": "Linux", "gpus": [], "displays": [], "product": "Galileo"})["id"], "steam-deck-oled")
+
+    def test_conditions_in_notes(self):
+        for rule, want in (("vendor=nvidia", True), ("vendor!=nvidia", False), ("vram<8", False), ("vram<=8", True), ("screen<3840x2160+laptop=yes", True), ("limit=cpu", None), ("limit=cpu+vram>8", False), ("handheld=yes", False)):
+            self.assertIs(choose.holds(rule, RTX), want, rule)
+        for bad in ("price<100", "vendor<5", "screen<big"):
+            with self.assertRaises(Fail):
+                choose.holds(bad, RTX)
+        note = {"body": "x\n## On another PC\n- if vram<8: one\n  more\n- if limit=cpu: two\n\n## Next\n- if hz>1: not this"}
+        self.assertEqual(choose.hints(note), [("vram<8", "one more"), ("limit=cpu", "two")])
+
+    def test_the_most_similar_machine_comes_first(self):
+        deck, amd = choose.target("steam-deck"), choose.target("gpu=Radeon RX 7600, vram=8, cores=6, screen=1920x1080")
+        self.assertLess(choose.distance(RTX, {**RTX, "hz": "60"}), choose.distance(RTX, amd))
+        self.assertLess(choose.distance(amd, RTX), choose.distance(deck, RTX))
+        with self.assertRaisesRegex(Fail, "Known: .*steam-deck"):
+            choose.target("toaster")
+        with self.assertRaisesRegex(Fail, "key=value"):
+            choose.target("gpu=x, colour=red")
+
+    def test_for_another_machine(self):
+        self.game_of()
+        code, out, err = self.goal("--start", "tuned", "--quality", "medium", "--for", "steam-deck")
+        self.assertEqual(code, 0, err)
+        for x in ("It is for another machine: Steam Deck", "RDNA 2", "1280x800", "60 fps without a single hitch"):
+            self.assertIn(x, out)
+        name, m = games.find(str(self.game))["name"], {"low1_fps": 9, "low01_fps": 9, "hitches_per_min": 0, "limit": "gpu", "spots": [], "cap": None}
+        for f in (90, 91, 92):
+            bench.save(name, "baseline", {**m, "avg_fps": f}, "s")
+        self.assertIn("MEASURED ON THIS PC, not on the Steam Deck", ledger.progress_text(ledger.read(name)))
+        r = ledger.quit_check(name, False)
+        self.assertFalse(r["ok"])  # 90 fps on a fast PC do not fill the Deck's screen
+        self.assertIn("Nothing was measured on the Steam Deck", " ".join(r["open"]))
+        for label, all_ in (("without", (30, 31, 32)), ("with", (36, 37, 38))):
+            for f in all_:
+                bench.save(name, label, {**m, "avg_fps": f}, "s", on="steam-deck")
+        self.assertIn("37 fps now, 1.19x", ledger.progress_text(ledger.read(name)))
+        with self.assertRaisesRegex(Fail, "recorded on steam-deck"):
+            bench.save(name, "with", {**m, "avg_fps": 99}, "s")
+        self.assertIn("not comparable", str(bench.compare(name, "baseline", "with")["rows"]))
+        code, out, err = cli("kb", "result", str(self.game), "--compare", "without", "with", "--what", "metro-exodus", "--settings", "Medium, no upscaler")
+        self.assertEqual(code, 0, err)
+        note = kb.parse(Path(re.search(r"Saved: (.+)", out)[1]))
+        self.assertEqual((note["gpu"], note["before"], note["after"], note["game"], note["handheld"]), ("AMD RDNA 2 with 8 units", "31.0", "37.0", "metro-exodus-enhanced-edition", "yes"))
+        self.assertEqual(kb.check(Path(note["path"])), [])
+        first = choose.look(name, str(self.game / "MetroExodus.exe"), [], kb.candidates({"exe:metroexodus.exe"}, False), RTX, choose.target("deck"))["results"][0]
+        self.assertEqual(first["id"], note["id"])  # and the next one with a Deck sees it first
+
+    def test_a_result_must_be_a_result(self):
+        p = self.tmp / "x.md"
+        good = (kb.SKILL_DIR / "knowledge/results/metro-exodus-enhanced-edition-rtx-4060-laptop-2560x1440-metro-exodus.md").read_text("utf-8").replace("id: metro-exodus-enhanced-edition-rtx-4060-laptop-2560x1440-metro-exodus", "id: x")
+        for a, b, why in (("runs: 4", "runs: 1", "3 runs"), ("before: 73.9", "before: fast", "not a number"), ("settings: Ultra", "settings: TODO", "TODO")):
+            self.assertIn(a, good)
+            p.write_text(good.replace(a, b), "utf-8")
+            self.assertIn(why, " ".join(kb.check(p)))
+        p.write_text(good, "utf-8")
+        self.assertEqual(kb.check(p), [])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_a_package_for_another_machine(self):
+        self.game_of()
+
+        def cl(folder, src, out, *a, **k):
+            (folder / out).write_bytes(b"MZ")
+            return folder / out
+        with mock.patch.object(patch, "cl", cl):
+            code, out, err = cli("pack", str(self.game), "--for", "steam-deck")
+        self.assertEqual(code, 0, err)
+        self.assertIn('WINEDLLOVERRIDES="winmm=n,b" %command%', out)
+        self.assertIn("WITHOUT light_half", out)
+        with zipfile.ZipFile(storage.home() / "packs/metro-exodus-steam-deck.zip") as z:
+            self.assertEqual(sorted(z.namelist()), ["READ-ME.txt", "metro-exodus.ini", "winmm.dll"])
+            ini = z.read("metro-exodus.ini").decode("utf-8-sig")
+        self.assertIn("light_half=0", ini)
+        self.assertNotIn(str(self.tmp)[3:], ini)  # no folder of this PC travels along
+        self.assertEqual([p.name for p in self.game.iterdir()], ["MetroExodus.exe"])
 
 
 class Storage(Modded):

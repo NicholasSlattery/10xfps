@@ -10,6 +10,8 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `install` | puts a finished, measured patch into a game: one command, with undo. So far for Metro Exodus Enhanced Edition |
 | `preflight` | what to ask you once before the first start: charger, recording, overlays, free memory |
 | `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
+| `options` | what is there for this game already, how your PC differs from the one it was measured on, and what your agent should ask you; `--for steam-deck` for another machine |
+| `pack` | a finished patch as a zip for another machine, with the steps in it |
 | `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books |
 | `hunt` | where could the one broken thing sit? One thread that does everything, an old library, a lock, a wait |
 | `lab new / try / look / prove / keep / off` | ideas inside the running game: flip a patch, a value, a shader or a whole graphics step on and off, and see what it gives |
@@ -31,7 +33,7 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `storage` `clean` `uninstall` | how much disk it uses; free it now; remove everything |
 | `vet` `get` | check a repo; download one release file with its checksum verified |
 | `radar` | newer versions, and fixes nobody has written up |
-| `kb search / show / new / check / share / sync` | the memory |
+| `kb search / show / new / result / check / share / sync` | the memory; `result` writes down what one machine gained, for the next one like it |
 
 With the lab in the game, nothing needs special rights. Without it, live capture needs a one-time Windows permission; `bench setup` explains it. Building patches
 needs Microsoft's free C compiler; your agent asks before it installs that.

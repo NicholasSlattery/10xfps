@@ -3,7 +3,9 @@ carried along with the engine's own motion vectors.
 
 Seven compute shaders of the light chain get "is it my turn?" in front: the frame number is y of constant register 4. In a resting frame the denoiser
 runs HOLD below, the blur copies, the visibility filter keeps its history, and the others leave at once. Full frames work with half the frame number:
-the checkerboard has to go on alternating, or half of the pixels would never get a ray. Always all seven, or the light flickers."""
+the checkerboard has to go on alternating, or half of the pixels would never get a ray. Always all seven, or the light flickers:
+shaders.h only uses them while the game uses all seven steps. At Extreme quality one step is another shader; with other ray tracing settings than High it is
+five of them, and nobody has looked at those."""
 from __future__ import annotations
 
 import re
@@ -15,7 +17,10 @@ from . import WRONG, Assembler, find, one, text_of
 
 KEY = "light_half"
 STEPS = {"pre": "8429dc58dd4daae3", "trace": "abbb9b1d0760ea1b", "light": "fe425a89b11d9179", "tac": "f5ceae1a32ab0641", "gap": "c43a53d7d8f501ce", "blur": "379237355f5df7f0", "vis": "3ad3680b482dc91a"}
-HASHES = tuple(STEPS.values())
+OTHERS = {"2fc56a6c550198af": "light"}  # the same step at Extreme quality
+WHICH = {**{h: step for step, h in STEPS.items()}, **OTHERS}
+HASHES = tuple(WHICH)
+ROLES = {h: list(STEPS).index(step) for h, step in WHICH.items()}  # in the order of a frame
 
 # Ours, written from scratch against the textures and constants the game binds for its denoiser.
 HOLD = r"""
@@ -152,8 +157,10 @@ def hold(s: str, work: Path) -> str:
 
 def make(originals: Path, work: Path) -> dict[str, bytes]:
     asm, out = Assembler(work), {}
-    for step, h in STEPS.items():
+    for h, step in WHICH.items():
+        if not (originals / f"{h}.dxbc").is_file():
+            continue
         s = text_of(originals / f"{h}.dxbc")
         new = blur(s) if step == "blur" else vis(s) if step == "vis" else hold(s, work) if step == "tac" else gate(s, rotate=step != "gap")
-        out[h] = asm.build(step, new, s)
+        out[h] = asm.build(f"{step}-{h[:4]}", new, s)
     return out

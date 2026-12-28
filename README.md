@@ -36,14 +36,16 @@ PCs. Yours will differ. That is why this skill measures.<br>
 
 ### Our own first result, and you can have it
 
-| Metro Exodus Enhanced Edition | Before | After | |
+| Metro Exodus Enhanced Edition, its own benchmark | Before | After | |
 |---|---|---|---|
-| **Same picture** | 82.8 fps | **101.7 fps** | **+23%**, 1% low 60 to 71 |
-| A trade: thin reeds disappear | 82.6 fps | 111.4 fps | +35%, 1% low 62 to 76 |
+| **The patch, same picture** (Ultra) | 73.9 fps | **91.6 fps** | **+24%**, 1% low 51 to 61 |
+| The patch at Extreme, tessellation and HairWorks on | 48.0 fps | 61.4 fps | +28%, 1% low 34 to 38 |
+| From Extreme with everything on to Ultra **with** the patch (looks a little different) | 48.0 fps | **91.6 fps** | **+91%** |
+| The same with two trades on top: thin reeds disappear | 48.0 fps | 102.1 fps | +113% |
 
-<sub>RTX 4060 laptop, 2560x1440, three runs a side in our test setup, standing still at one spot by the lake in the Valley. Same settings on both sides: Ultra, DLSS 310.1 on Balanced, tessellation and HairWorks off. Not 10x.
-The first four of its six changes were measured at three spots: +15 to +17%. Nobody has played a whole evening with it yet: light may trail behind a moving torch or an opened door.
-[Everything we tried, also what failed](skills/optimize-game/knowledge/games/metro-exodus-enhanced-edition.md).</sub>
+<sub>RTX 4060 laptop, 2560x1440, DLSS Balanced, ray tracing High, four to six runs a side. Not 10x. The benchmark draws 50 times the detail distance of the real game; for these numbers it was set to that of the game, on both sides.
+In the real level, standing at the lake: 82.8 to 101.7 fps. Nobody has played a whole evening with it yet: light may trail behind a moving torch or an opened door.
+[How to repeat it, every part, and what failed](skills/optimize-game/knowledge/games/metro-exodus-enhanced-edition.md).</sub>
 
 You do not have to repeat the work. [Install the skill](#install), then tell your agent:
 
@@ -56,9 +58,9 @@ git clone https://github.com/NicholasSlattery/10xfps
 python 10xfps/skills/optimize-game/scripts/fps.py install "Metro Exodus Enhanced Edition"
 ```
 
-- **It takes two rounds.** Run it, start the game and load a level, quit, run it again. The second round builds the light part from your own game's shaders, because we do not ship game code.
-- **It needs** Python 3.10+, Windows, [Microsoft's free C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (several GB), and the Epic version of the game as it was in December 2026. Any other version is refused, and
-  nothing is changed.
+- **It takes two rounds.** Run it, start the game and load a level, quit, run it again (also after you change between Ultra and Extreme). The second round builds the light part from your own game's shaders, because we do not ship game code.
+- **It needs** Python 3.10+, Windows, [Microsoft's free C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (several GB), and the game. It was measured on the Epic
+  version; in any other it looks for the same code, and if an update changed some of it, it refuses and changes nothing.
 - **Your antivirus may block it.** The file is new and unsigned, and Windows Defender flagged some of our own test builds. Then it stops and says so. Do not switch your antivirus off for it.
 - `fps undo --all` takes it out again.
 
@@ -96,14 +98,16 @@ Then just talk:
 ## What happens when you say "optimize"
 
 1. **It looks**, without starting the game: engine, graphics API, anti-cheat, leftover mods, and every known fix that matches.
-2. **It sets a target nobody sane would set.** Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a
+2. **It asks you, once.** Somebody already found something for this game? Your agent says what it gave, on which PC, and what is different about yours. Then you choose: use it, tune it for your machine, or
+   look for something new. And at which picture quality you want to play, and whether it is for this PC or another one, such as a Steam Deck.
+3. **It sets a target nobody sane would set.** Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a
    ridiculous number and a benchmark, and it keeps going.
-3. **It measures the scene you complained about.** Is it the processor, the graphics card, or a frame cap?
-4. **It goes into the code.** Known fixes first. Then it looks for the one thing that is broken, like a physics library that uses a single core. And it prices every step of a frame in milliseconds and writes patches for the expensive ones. The game
+4. **It measures the scene you complained about.** Is it the processor, the graphics card, or a frame cap?
+5. **It goes into the code.** Known fixes first. Then it looks for the one thing that is broken, like a physics library that uses a single core. And it prices every step of a frame in milliseconds and writes patches for the expensive ones. The game
    stays open meanwhile: a patch is flipped on and off inside it, and 5 to 20 seconds later it knows if the idea is worth anything.
-5. **It is not allowed to stop early, or to play it safe.** A command decides when it is done, not the agent. It asks for real replacements of the most expensive
+6. **It is not allowed to stop early, or to play it safe.** A command decides when it is done, not the agent. It asks for real replacements of the most expensive
    steps, not only trims. Or you say stop.
-6. **It keeps the smallest set of changes that holds the win**, and writes down what worked and what did nothing.
+7. **It keeps the smallest set of changes that holds the win**, and writes down what worked and what did nothing.
 
 **What counts as a win:** a warm-up lap, three runs on each side, and **every** run after the change beating **every** run before it. Generated frames
 never count. Lower settings are offered last, and listed separately. "Looks the same" is checked by comparing screenshots, and when it cannot
@@ -131,12 +135,17 @@ It is still software that changes games. Anti-cheat detection reads files and ca
 
 ## The knowledge base
 
-[`skills/optimize-game/knowledge`](skills/optimize-game/knowledge) has three kinds of notes. Each says how good its evidence is:
+[`skills/optimize-game/knowledge`](skills/optimize-game/knowledge) has five kinds of notes. Each says how good its evidence is:
 `measured`, `reported`, `contested` or `untested`.
 
 - **[fixes](skills/optimize-game/knowledge/fixes)**: tools that help many games, with the rule for *when* they apply
 - **[games](skills/optimize-game/knowledge/games)**: what is known about one game
+- **[results](skills/optimize-game/knowledge/results)**: what one machine gained, one file each. The scan shows you the one most like yours
+- **[devices](skills/optimize-game/knowledge/devices)**: machines you can optimize for from another PC. So far the two Steam Decks; any other PC works by its parts
 - **[myths](skills/optimize-game/knowledge/myths)**: what everyone recommends and does not work
+
+**Another machine than your own?** `fps options "<game>" --for steam-deck` compares, `fps pack` makes a zip to carry over. The cures are found on a PC, the result is measured on the Deck. This is new: a patch
+from here loads under Wine in a small test, but nobody has run one in a game on a Deck yet.
 
 **Every game you optimize can be the last time anyone has to.** Your agent drafts the note and gives you a link. You read it, click, and
 GitHub opens the pull request. `fps kb sync` brings everyone's notes to your PC.
@@ -145,7 +154,7 @@ A weekly job (`fps radar`) checks for new releases of known fixes and looks for 
 
 ### Most wanted
 - `measured` notes for any game. There is **one** so far.
-- The Metro patch on other graphics cards, on the Steam version, and after an evening of real play
+- The Metro patch on other graphics cards, on the Steam version, on a Steam Deck, and after an evening of real play
 - UnhobbleX against [Shatter](https://github.com/Arecsu/shatter) in Mirror's Edge
 - DXVK against native Direct3D 9 on NVIDIA and AMD under Windows
 - Myths, with numbers

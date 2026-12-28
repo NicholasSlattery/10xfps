@@ -11,9 +11,9 @@ from . import Fail, home
 DAYS = 7
 LIMIT = 500 << 20  # downloads, caches and recordings together
 SPARE = 2 << 30  # never fill the last 2 GB of a drive
-FOLDERS = ("bin", "cache", "changes", "downloads", "gpu", "looks", "runs", "synced", "tools")
+FOLDERS = ("bin", "cache", "changes", "downloads", "gpu", "looks", "packs", "runs", "synced", "tools")
 MINE = ("knowledge", "lab", "patches")  # written by the user or their agent: these stay until asked for
-WHAT = {"downloads": "downloaded fixes (can be fetched again)", "recordings": "raw recordings (the results are kept)",
+WHAT = {"downloads": "downloaded fixes (can be fetched again)", "packs": "patches packed for another machine (can be made again)", "recordings": "raw recordings (the results are kept)",
         "pictures": "screenshots and heatmaps", "cache": "PCGamingWiki pages and other things looked up", "old builds": "earlier builds of patches", "old backups": "backups of changes already undone",
         "backups": "backups that make undo work", "tools": "tools you still use", "programs": "PresentMon and Butteraugli",
         "results": "benchmark results and profiles", "patches": "engine patches you wrote", "lab": "the lab: your patches in work and what every try gave", "notes": "your notes and the shared ones"}
@@ -52,6 +52,7 @@ def disposable() -> list[tuple[str, Path]]:
     out += [("recordings", p) for x in ("gpu/*/gpu-steps.txt", "gpu/*/shaders", "lab/*/gpu-steps.txt", "lab/*/shaders") for p in h.glob(x)]
     out += [("old builds", p) for x in ("lab/*/patch-*.dll", "lab/selftest-*") for p in h.glob(x)]
     out += [("pictures", p) for p in h.glob("looks/*")] + [("cache", p) for p in h.glob("cache/*")]
+    out += [("packs", p) for p in h.glob("packs/*")]
     return out + [("old backups", d) for m in history() if m["undone"] and (d := h / "changes" / m["id"] / "files").is_dir()]
 
 

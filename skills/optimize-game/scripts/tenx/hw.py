@@ -6,13 +6,16 @@ import re
 import shutil
 import subprocess
 import sys
+from pathlib import Path
 
 from . import display
 
 PS = r"""
 $ErrorActionPreference='SilentlyContinue'
 $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1
-$gpu=@(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{name=$_.Name;driver=$_.DriverVersion;driver_date=if($_.DriverDate){$_.DriverDate.ToString('yyyy-MM-dd')}} })
+$mem=@{}
+Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}\0*' | ForEach-Object { if($_.DriverDesc -and $_.'HardwareInformation.qwMemorySize'){$mem[$_.DriverDesc]=[math]::Round($_.'HardwareInformation.qwMemorySize'/1MB)} }
+$gpu=@(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{name=$_.Name;vram_mb=$mem[$_.Name];driver=$_.DriverVersion;driver_date=if($_.DriverDate){$_.DriverDate.ToString('yyyy-MM-dd')}} })
 $ram=@(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { [ordered]@{gb=[math]::Round($_.Capacity/1GB);rated=$_.Speed;running=$_.ConfiguredClockSpeed;slot=$_.DeviceLocator;bank=$_.BankLabel} })
 $dg=Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard Win32_DeviceGuard
 $bat=Get-CimInstance Win32_Battery | Select-Object -First 1
@@ -46,8 +49,13 @@ def read() -> dict:
         hw = json.loads(raw) if raw.strip().startswith("{") else {"gpus": [], "ram": []}
     else:
         lspci = _run(["lspci"])
-        cpu = re.search(r"Model name:\s*(.+)", _run(["lscpu"]))
-        hw = {"cpu": cpu[1] if cpu else "unknown", "ram": [], "os": "Linux",
+        about = _run(["lscpu"])
+        cpu, per, sockets, threads = (re.search(p, about) for p in (r"Model name:\s*(.+)", r"Core\(s\) per socket:\s*(\d+)", r"Socket\(s\):\s*(\d+)", r"(?m)^CPU\(s\):\s*(\d+)"))
+        try:
+            product = Path("/sys/devices/virtual/dmi/id/product_name").read_text("utf-8").strip()  # Jupiter or Galileo: a Steam Deck
+        except OSError:
+            product = ""
+        hw = {"cpu": cpu[1] if cpu else "unknown", "ram": [], "os": "Linux", "product": product, "cores": int(per[1]) * int(sockets[1]) if per and sockets else None, "threads": int(threads[1]) if threads else None,
               "gpus": [{"name": m} for m in re.findall(r"(?:VGA|3D|Display)[^:]*: (.+)", lspci)]}
     if shutil.which("nvidia-smi"):
         row = _run(["nvidia-smi", f"--query-gpu={','.join(NV)}", "--format=csv,noheader,nounits"], 20).splitlines()

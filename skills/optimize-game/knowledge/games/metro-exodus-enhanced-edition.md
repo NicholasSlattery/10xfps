@@ -5,65 +5,85 @@ title: Metro Exodus Enhanced Edition
 match: [exe:metroexodus.exe, appid:1449560]
 evidence: measured
 checked: 2026-12-28
-source: own measurements in the lab, 3 runs a side for what is under Proven; everything else says so
+source: own measurements, 3 or more runs a side for the tables under Before and after; everything else says so
 ---
 
 **Limit:** the graphics card. On an RTX 4060 laptop it runs at its power limit (70 W) and at 85 to 88 C, at two thirds of its top clock.
-**Scene:** built-in benchmark, track valley_prolet, 2560x1440, DLSS Balanced (really drawn at 1485x835), ray tracing High. Outdoor parts are the slow
-ones: 45 to 50 fps where the average is 61.
 
-**The built-in benchmark is not the real game.** Its map sets the detail distance `r_lod` to 50; the game itself uses 1. Same PC, same settings: 61 fps in the
-benchmark, about 82 in the real level `m3\12_valley`. Do not tune for the benchmark. The real level as a repeatable run: `MetroExodus.exe -benchmark m3\12_valley
--bench_runs 1` (it cannot save the game in that mode). Setting `r_lod` through `-bench_options` crashed the game at the end of loading.
+## What to do to get more fps
+1. **In the menu** (or `user.cfg`): quality Ultra instead of Extreme (`r_quality_level 3`), tessellation off (`r_dx11_tess 0`), HairWorks off (`r_fur 0`), DLSS on Balanced. This changes the picture a little and gives the most.
+   HairWorks off also removes a hitch of about 100 ms when the first furry animal appears.
+2. **The patch**, with the same picture: close the game, `fps install "Metro Exodus Enhanced Edition"`, start the game, load a level, quit, and run the same command again. The second round adds the light part: its seven
+   shaders are made from your own copy of the game and never shipped. (Going from Ultra to Extreme or back later: play once, run it again.) It needs Windows and Microsoft's free C++ Build Tools (several GB). It puts one DLL and one ini next to the exe, and `fps undo` takes them out.
+3. **Still not enough?** Two trades wait in `metro-exodus.ini`, both off. `engine_tsr=1` swaps DLSS for the engine's own upscaler: thin reeds vanish and their heads float in the air. `fog_half=1` lets the fog rest while you stand still.
 
-## Install it
-`fps install "Metro Exodus Enhanced Edition"`, with the game closed. It builds the patch on your PC, puts one DLL and one ini next to the exe, and `fps undo` takes them out. Needs Microsoft's free C++
-Build Tools (several GB). Only for the version of the game whose exe carries the stamp `6a9047de` (Epic, December 2026); any other is refused, nothing is changed.
+**Which version of the game?** The addresses are looked up in your own exe when you install, by the shape of the functions around them. Is one of them not the same any more, the patch refuses and changes nothing. All
+numbers here come from the Epic version (exe stamp `6a9047de`). Nobody has run it on another version yet, so read `metro-exodus.log` after the first start there.
+**Blocked?** Windows Defender took some freshly built copies in tests of the installer (`Wacatac.H!ml`, a guess by its learning part). The installer says so and leaves the game alone. Do not add an exception.
 
-Twice: seven shaders of the bounced light are made from your own copy of the game, never shipped. After the first `fps install`, start the game, load a level, quit, and run the same command again. Until
-then you have everything but that part. `metro-exodus.ini` switches each part. The two trades are in there too, off: `engine_tsr=1`, `fog_half=1`.
+## Before and after
+The game's own benchmark, so that everybody can repeat it. RTX 4060 laptop, window of 2560x1440, DLSS Balanced (the file that comes with the game), ray tracing High, no frame cap, two or three starts of the game a side, taken in turns, four to six runs a side counted. The first run after each start is left out, and every start during which a screen recorder came on or the display went to sleep.
 
-Windows Defender blocked some freshly built copies in tests of the installer (`Wacatac.H!ml`, a guess by its learning part). The installer says so and leaves the game alone. Do not add an exception.
+| Settings | Without the patch | With it | With both trades |
+|---|---|---|---|
+| Ultra, tessellation and HairWorks off | 73.9 fps | **91.6 fps (+24%)** | 102.1 fps (+38%) |
+| Extreme, tessellation and HairWorks on | 48.0 fps | **61.4 fps (+28%)** | not measured |
 
-What was checked in this very form: one start up to the menu, all hooks active, all seven shaders in place. Its fps were measured in the lab, with the same code and settings, not again after that.
+**All of it together**, from Extreme with everything on to Ultra with the patch: 48.0 to 91.6 fps, +91%. With the trades as well: 102.1 fps, +113%. The patch does not change the picture, the step from Extreme to Ultra and the trades do.
+Slowest moments, average of the lowest 1%: Ultra 50.7 to 60.6 fps (+20%), with the trades 65.4. Extreme 33.6 to 37.8 (+12%).
 
-## Proven: the best set (+23% with the same picture, +35% with a worse one)
-Everything on against everything off, inside one start, 3 runs a side of 30 s. RTX 4060 laptop, window of 2560x1440, no cap, DLSS file 310.1 with model E on both
-sides at Balanced, quality Ultra, tessellation and HairWorks off on both sides, `m3\12_valley`, standing still at the lake where the opening ride ends (eye 471 / 2 / -693):
+**The benchmark was made like the real game first.** Its map sets the detail distance `r_lod` to 50, the game itself uses 1. Of the engine's settings compared in both, it was the only one that differs. `real_detail=1` sets it to 1, on both sides
+of every number here. Without that the benchmark is slower than the game and measures grass you never get to see. The key does nothing outside the benchmark. (Setting `r_lod` through `-bench_options` crashed the game while loading.)
 
-| Set | off | on | gain | 1% low |
+**Repeat it**, in the game's folder, once with every key in `metro-exodus.ini` at 0 except `real_detail=1`, once with the values `fps install` wrote:
+```
+MetroExodus.exe -benchmark m3\12_valley_benchmark -bench_output 1 -bench_runs 4 -bench_track valley_prolet -bench_preset_name test -bench_ui -bench_options r_res_hor 2560 0,r_res_vert 1440 0,r_quality_level 3 0,r_dx11_tess 0 0,ph_advanced_physx 1 0,r_dlss_rx 3 0,r_fur 0 0,raytrace_undersample 1 0,r_vrs 1 0,r_rt_reflections 1 0,r_vsync 0 0
+fps bench import "Metro Exodus" "%USERPROFILE%\Documents\4A Games\METRO EXODUS ENHANCED\Benchmark\b_res.tmp" --label before --scene "benchmark"
+```
+Leave the first pass out: it has hitches the later ones do not. Set your own screen size. The game closes by itself and leaves your settings alone.
+
+**In the real level** `m3\12_valley`, flipped on and off inside one start, 3 runs a side, DLSS file 310.1 with model E on both sides, Ultra, tessellation and HairWorks off:
+
+| Place | Off | On | Gain | 1% low |
 |---|---|---|---|---|
-| the four fixes below + light and ray structures every second frame | 82.8 | 101.7 fps | +23% | 60.3 to 70.8, +17% |
-| the same + the engine's own upscaler + fog every second frame (**a trade**) | 82.6 | 111.4 fps | +35% | 61.7 to 76.0, +23% |
-| only what is new in the second row, on top of the four fixes | 97.1 | 110.5 fps | +14% | no change |
+| lake shore, standing still (eye 471 / 2 / -693), all six parts | 82.8 | 101.7 fps | +23% | 60.3 to 70.8 |
+| the same with both trades | 82.6 | 111.4 fps | +35% | 61.7 to 76.0 |
+| river bend, world frozen, only the first four parts | 73.3 | 85.5 fps | +17% | +21% |
+| second spot, world frozen, first four and `pad_poll` | 87.7 | 101.2 fps | +15% | +13% |
+| lake shore, normal speed, first four and `pad_poll` | 89.7 | 104.3 fps | +16% | +14% |
 
-- **Bounced light every second frame** (+5% alone, single run; +4% with 3 runs together with two processor cures that give nothing at this limit). Seven compute shaders (`8429dc58dd4daae3 abbb9b1d0760ea1b fe425a89b11d9179 f5ceae1a32ab0641
-  c43a53d7d8f501ce 379237355f5df7f0 3ad3680b482dc91a`: pretrace, trace, light, gapfix, tacbm3, blur, visfield) ask the frame number (`b0[4].y`) first. In a resting frame
-  tacbm3 carries the finished light over with the motion vectors, blur copies, the others leave at once. Always all seven. Full frames must use frame/2 for the
-  checkerboard, or half the pixels never get a ray. The recipe `scripts/tenx/recipes/metro_light.py` makes them from the user's own game; the changed copies are never shipped.
-- `tlas_rest=1`: the ray tracing structures are built every second frame, through the engine's own way out (`raytrace_anim`). +1 to +2%, single runs.
-- `engine_tsr=1`: the engine's own upscaler, one byte at 0xdce53c. +10% alone, single run. **It loses thin things**: reed stems vanish and the heads float in the air.
-- `fog_half=1`: the fog volume rests every second frame while the camera stands still. About +1.5%, single runs. Nothing while you move.
+The level as a repeatable run: `MetroExodus.exe -benchmark m3\12_valley -bench_runs 1` (it cannot save the game in that mode).
 
-Same picture: standing still, averaged pictures differ less than two of the same setting do. During the opening ride (about 40 alternating pictures) no trails were seen.
-Not looked at: a moving torch, muzzle flashes, opened doors. There the light may trail, it needs twice as long to settle. The original DLSS file was not measured with it.
+## What each part does
+Alone, seen inside single runs. Every part is a key in `metro-exodus.ini`.
+- `sun_shadow=2`: the far zones of the sun shadow take turns. +10 to +12%, the bulk of it. `=1` is the careful order: +7%.
+- `light_half=1`: the bounced light is traced every second frame. +5%. Seven compute shaders (`8429dc58dd4daae3 abbb9b1d0760ea1b fe425a89b11d9179 f5ceae1a32ab0641
+  c43a53d7d8f501ce 379237355f5df7f0 3ad3680b482dc91a`: pretrace, trace, light, gapfix, tacbm3, blur, visfield) ask the frame number (`b0[4].y`) first. In a resting frame tacbm3 carries the finished light over
+  with the motion vectors, blur copies, the others leave at once. Always all seven. Full frames must use frame/2 for the checkerboard, or half the pixels never get a ray. Recipe: `scripts/tenx/recipes/metro_light.py`.
+  At Extreme quality `light` is another shader (`2fc56a6c550198af`), known as well. With another ray tracing setting than High five of them are others, which nobody has looked at. The patch only uses the set while
+  the game uses all seven steps; else it leaves the light alone and the log says NOT in use. (Up to 0.9.0 it used the six or two it knew, which is wrong: install it again.)
+- `grass_zones=1`: each shadow zone gets only the grass that can touch it. +3%.
+- `tlas_rest=1`: the ray tracing structures are built every second frame, through the engine's own way out (`raytrace_anim`). +1 to +2%.
+- `grass_hidden=1`: grass behind hills and rocks is left out, asked of the engine's own depth copy. About +1%.
+- `rt_half=1`: the probes of the bounced light every second frame. +1%.
+- `engine_tsr=1` (trade): +10%. `fog_half=1` (trade): about +1.5%, nothing while you move.
+
+**Is the picture the same?** Standing still, averaged pictures differ less than two of the same setting do. During the opening ride (about 40 alternating pictures) no trails were seen. In the benchmark:
+at Extreme, 20 s in the dark rooms compared by eye at the same moments, and nothing was found. At Ultra the brightness over the run differs a little more (4.0 to 4.6 of 255) than between two runs without the patch (3.4). Not looked at: a moving torch,
+muzzle flashes, opened doors. There the light may trail, it needs twice as long to settle. Nobody has played a whole evening with it yet.
 
 To go on from here: `fps lab new "<game>" --ready metro-exodus` puts the code into the lab, without the seven shaders.
 
-## Proven before: draw less for the same picture (+15 to +17%)
-Four fixes together, switched on and off inside one start, 3 runs a side, RTX 4060 laptop, window of 2560x1440, no cap, DLSS file 310.1 with model E on both sides:
-
-| Place in `m3\12_valley` | off | on | gain | 1% low |
-|---|---|---|---|---|
-| river bend, world frozen | 73.3 | 85.5 fps | +17% | +21% |
-| second spot, world frozen (also with `pad_poll`, see below) | 87.7 | 101.2 fps | +15% | +13% |
-| lake shore, normal speed (also with `pad_poll`) | 89.7 | 104.3 fps | +16% | +14% |
-
-What each one gave alone, seen inside single runs only:
-- `sun_shadow=2`: the far zones of the sun shadow take turns. +10 to +12%, the bulk of it. `=1` is the careful order: +7%.
-- `grass_zones=1`: each shadow zone gets only the grass that can touch it. +3%.
-- `grass_hidden=1`: grass behind hills and rocks is left out, asked of the engine's own depth copy. About +1%.
-- `rt_half=1`: the probes of the bounced light every second frame. +1%.
+## On another PC
+What follows from the measurements here, for other machines. Ideas, not results: nobody measured them there.
+- if vendor!=nvidia: there is no DLSS, so its 1.2 ms per frame do not exist, and `engine_tsr` may change nothing. The finished patch only touches the engine, not the driver, but it never ran on such a card. Price the frame first.
+- if screen<2560x1440: the shadow sheet stays 4096x4096 at every screen size, so shadows are a larger part of the frame here. `sun_shadow` and the two grass parts come first. `light_half` works per pixel and should give less.
+- if screen>2560x1440: light, denoiser and upscaler are paid per pixel. `light_half` should give more than it did, and an upscaler as cheap as the engine's own that keeps thin stems is worth more too.
+- if limit=cpu: what gave nothing on a laptop held back by its graphics card comes first: the lock in `light_clustering::append_dxrt` and the counters in `execute_task_context::main_task` and `entity_processor::process_chunk` (together about 6 ms of thread time per frame), and asking for missing controllers once a second (1.3 ms). Details under "Found in the code".
+- if cores<8: the job threads fight over a few locks, and with fewer cores the processor is the limit sooner. Record `fps profile` before you believe that it is the graphics card.
+- if vram<8: measured with 8 GB. Watch the video memory first: textures that do not fit hitch, and no part of this patch cures that.
+- if handheld=yes: Digital Foundry got about 30 fps with ray tracing at 504 lines on a Steam Deck in 2022, under Windows (https://www.techspot.com/news/94194-steam-deck-handles-ray-tracing-demanding-games-better.html). So ray tracing is heavy there even at a small size: look at what `light_half`, `tlas_rest` and `rt_half` give as well, and let the price list decide.
+- if os=linux: the patch hooks Direct3D 12 and the game's exe. It never ran under Proton. First see that its log says active, then measure.
 
 ## What a frame costs on the graphics card (lake shore, fixes on, 103 fps, one recording)
 Main picture 2.4 ms (about 1,140 draws, 5 million triangles, no single big one), upscaler 1.2, ray tracing structures 1.15, sun shadows 1.0, denoiser blur 0.55,
@@ -72,10 +92,6 @@ reflections +6%, denoiser +5%, light shafts +2 to +4%, terrain +3%. A 4 by 4 coa
 **The card's power is the limit, and the processor's clock hangs on it**: with the card fully loaded the fast cores ran at 2.6 to 2.9 GHz, with the card relieved at 4.0 GHz.
 So less work for the card pays twice. The cause was not found.
 **Heat**: 86 C and 1,830 to 1,950 of 3,105 MHz all the time. Filling gaps on the graphics queue only lowers the clock. Only less work helps.
-
-## What helps, but changes the picture (single passes before, so not proven either)
-Extreme to Ultra quality, tessellation off, HairWorks off (`user.cfg`: `r_quality_level 3`, `r_dx11_tess 0`, `r_fur 0`): 40 to 61 fps
-average, 1% low 21 to 37. Ultra alone gives most of it. The "before" runs were single passes, the "after" runs back to back.
 
 ## Found in the code (the game ships `MetroExodus.pdb`, so profiles show real names)
 - **Hitch of about 100 ms when the first furry animal appears**: the render thread builds a HairWorks asset (`r_fur_server::_create_apx`) and the
@@ -110,11 +126,13 @@ gave only +21% more, so 10x is not in this engine on this laptop. An upscaler as
 ## Traps
 - The game fills its import table a second time while it starts, and Epic's overlay takes over `GetProcAddress`. A hook put there once is wiped without a word: set it again
   each time a DLL is loaded, as `gpu-timer.c` does, and look for your line in the log.
+- NVIDIA's instant replay came on by itself in some starts and not in others, and cost 3 to 5%. `nvidia-smi --query-gpu=encoder.stats.sessionCount --format=csv` must say 0 during a run.
+- After some time without mouse or keyboard the display goes to sleep. The game then draws nothing and still counts: 225 fps, or 15, with the card at 210 MHz. Throw such runs away.
 - `raytrace_undersample` runs backwards: 0 is slower than 1, 2 is faster.
 - **Never switch off the "minimum input latency" brake** (`use_minimum_input_latency_state`): the game locked up. Never switch `r_via` in the running game: it crashed.
 - The day goes on while you measure. At one spot the same settings gave 94, 104 and 118 fps, depending on the sun. Freeze the world, or flip on and off in one run.
 - Hitches at a steady beat of 5.2 s were not the game's: HP's System Management window, left open, stopped the whole computer. `fps watch --stops` shows that.
-- Benchmark: `Benchmark.exe` is in the game's folder; Epic's launcher does not show it. Results: `Documents/4A Games/METRO EXODUS ENHANCED/Benchmark/b_res.tmp`,
+- The benchmark with a menu: `Benchmark.exe` is in the game's folder; Epic's launcher does not show it. Results: `Documents/4A Games/METRO EXODUS ENHANCED/Benchmark/b_res.tmp`,
   which `fps bench import` reads.
 - Epic, started from the exe without being signed in: opens a sign-in page in the browser each time. Signing in there once stopped that.
 - Force-closing makes the next start wait at "start in safe mode?". One such question cost 25 minutes, because nobody looked.

@@ -1,6 +1,6 @@
 {
   "name": "10xfps",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "description": "Make any PC game you own run faster and prove it: finds why it is slow, applies known fixes with one-command undo, measures before and after, and remembers what worked.",
   "contextFileName": "AGENTS.md"
 }

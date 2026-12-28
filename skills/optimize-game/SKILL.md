@@ -39,10 +39,10 @@ have to ask ("the opening ride plays once, about 4 minutes, nothing for you to d
 
 1. **Look.** `fps scan "<game>"`, `fps hw`, `fps wiki "<game>"` (built-in benchmark? frame cap? what breaks above it?), `fps mods "<game>"`
    (what did others already fix?). A note on this game is listed? Read it first: `fps kb show <id>`. With network, `fps kb sync` before that.
-   **The scan says FINISHED PATCH?** Somebody did the work already. Tell the user what it gave, on which PC, and offer `fps install "<game>"`. If that is all they wanted, you are done.
-2. **Ask once, all together, only what the user has not said.** Where does it feel worst? ("Everywhere" means the busiest scene.) Capped: is
-   that on purpose? Multiplayer and no anti-cheat found: do you play it online? `fps preflight "<game>"` lists the rest: charger, recording, overlays, free memory. Once, now, not in the middle.
-3. **Set the goal.** `fps goal "<game>" --complaint "<their words>"` writes the brief. Work from it, do not soften it. Without a goal, nothing
+2. **Ask once, all together, only what the user has not said.** `fps options "<game>"` prints the question, with what is there already and how this PC differs from the one it was measured on. (*The choice*)
+   It covers: use what others made, tune it for this machine, or find something new; the picture quality they want to play at; this PC or another one, such as a Steam Deck; where it feels worst
+   ("everywhere" means the busiest scene); which frame rate is enough. Add what fits: capped, is that on purpose? Multiplayer and no anti-cheat found: do you play it online? `fps preflight "<game>"` lists the rest: charger, recording, overlays, free memory. Once, now, not in the middle.
+3. **Set the goal.** `fps goal "<game>" --start <choice> --quality <quality> --complaint "<their words>"` writes the brief. Work from it, do not soften it. Without a goal, nothing
    can be measured or changed. Why it is worded that way: `references/delusional-goals.md`.
 4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once **in a borderless window**, ride through the level once (`fps lab tour`: where is it slowest, and what is dear there?), save the worst place (`fps lab spot`), and record the baseline (*Measuring*).
 5. **Known fixes, they are cheap.** Machine, notes, mods. One at a time, each measured. What needs a restart: as few as possible.
@@ -61,6 +61,20 @@ have to ask ("the opening ride plays once, about 4 minutes, nothing for you to d
 
 Steps 1 to 3 only read: do them without asking. Before the first change to the game's files, say in one or two sentences what you
 will install and that it can be undone.
+
+## The choice
+
+The knowledge base is a hub: what one person's agent found, the next one starts from. But a result belongs to a machine. So say what it gave, **on which machine**, and what is different here: "It gave
++23% on an RTX 4060 laptop at 1440p. You have a Radeon at 1080p: shadows weigh more there, the light part gives less. Shall I put it in as it is, tune it for your PC, or look for something new?"
+
+- **finished**: `--start finished --user-chose "<their words>"`. In it goes, one start, one look at the log, done in minutes. Not measured here? Then say that the number comes from another machine.
+- **tuned**: what is there goes in first and is measured here. That is the new baseline. Then the ideas `fps options` lists for this machine, then the loop below. Best when the machines differ.
+- **own**: the loop below from zero. Read what failed all the same.
+
+**Quality** is the user's choice, low to ultra. Set it before the baseline (`--as-chosen` with `fps apply --ini` or `fps manual`) and keep it on both sides. Going from ultra to high is their decision, never your win.
+
+**Another machine** (`--for steam-deck`, or `--for "gpu=Radeon RX 6600, vram=8, screen=1920x1080, hz=144"`): find the cures here, at that machine's resolution and quality. `fps pack` makes a zip with
+the finished patch and the steps for the user, `fps bench import ... --on steam-deck` reads what they recorded there. Until then every number is "on this PC", and `quit-check` stays closed.
 
 ## The lab: ideas inside the running game
 
@@ -183,7 +197,7 @@ fps bench compare "<game>" baseline dxvk
   (`fps bench setup` explains it). Neither possible? The game's own benchmark with `fps bench import`, or CapFrameX/MangoHud. Nothing at all:
   say **not measured**. Never fill in a number from an article.
 - **Is the built-in benchmark like the real game?** Check that before you tune anything: record it with `--benchmark`, record the user's own spot,
-  then `fps bench same`. Some benchmarks set their own detail levels and are 25% off. Then do not optimize what only the benchmark does.
+  then `fps bench same`. Some benchmarks set their own detail levels and are 25% off. Then do not optimize what only the benchmark does. Better: find the setting (`fps live --settings`, compared in both) and set the benchmark's to the game's, on both sides. Then everybody can repeat your run.
 - One **warm-up lap first, thrown away**, on both sides, so that shaders are compiled. This is how placebo tweaks get famous.
 - **better** is the only word that counts: every run beat every run before it, by 3% or more, with at least 3 runs each. A label belongs to one set
   of installed changes; `compare` says what differs.
@@ -249,12 +263,14 @@ nothing, what is installed and how to undo it. Send that, in your words, without
 
 ```
 fps kb new "<game>" --compare baseline final     # drafts the note with the measured table in it
+fps kb result "<game>" --compare before after --what "<patch>" --settings "<quality, upscaler>"   # this one machine's numbers, a file of its own
 fps kb check "<path>"                             # finds what is missing or private
 fps kb share "<path>"                             # a link the user clicks to propose it for everyone
 ```
 
 Notes live in `~/.10xfps/knowledge`, survive updates, and are found by every later scan. Write one at the end of **every** session, also when
-nothing worked: where exactly you measured, which versions, the price list, what failed. Offer `share` once; the user decides. Found a tool that
+nothing worked: where exactly you measured, which versions, the price list, what failed. Add `## On another PC` with lines like `- if vram<8: ...`, `- if limit=cpu: ...`: what somebody with another
+machine should try first (conditions: vendor, vram, cores, screen, hz, os, laptop, handheld, rays, limit). A `result` is worth sharing also when it says "nothing gained here". Offer `share` once; the user decides. Found a tool that
 helps many games? Write a `kind: fix` note in the shape of `knowledge/fixes/dxvk.md`.
 
 ## No access to the PC

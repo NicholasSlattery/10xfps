@@ -25,12 +25,13 @@ this mistake is an agent that optimized cold launch when the user had complained
 ## What is known
 - {facts}
 - Machine: {machine}
+- Picture quality: {quality}
 - Limit: {limit}
 - Benchmark: {benchmark}
 - Frame cap: {cap}
 - Target: {target}
 
-## Scoreboard
+{start}## Scoreboard
 1. `fps bench run {arg} --label baseline --scene "<the exact spot>"` after one throwaway warm-up lap. 3 runs.
 2. One change at a time, then `{prove}`.
 3. It only counts when that says **better**. "Feels smoother" does not count, and neither do generated frames
@@ -89,9 +90,69 @@ UPPER_CAREFUL = """\
 4. **There is no rung 4.** Patching this game risks the account. Report what is left to its developer instead."""
 
 
+FINISHED = """\
+# {name}: take over what is there
+
+The user chose this: "{chose}". So no hunt and no lab. Minutes, not hours.
+
+1. Picture quality: {quality}
+2. Offer to measure what it gives on this machine. Yes? Then 3 runs now, before anything goes in: `fps bench run {arg} --label before --scene "<the spot>"`, and 3 after step 4 with `--label after`.
+   No? Then the number from the other machine is told as what it is: from another machine.
+3. {what}
+4. Start the game once, load a level, read the log. Two rounds needed? `fps install {arg}` says so.
+5. `fps quit-check {arg}`, `fps report {arg}`. Measured? `fps kb result {arg} --compare before after --what <patch> --settings "<quality, upscaler>"`, and offer to share it: the next one with such a machine
+   sees it.
+6. Say in one sentence that it can be tuned for this very machine, if they ever want more.
+{target}"""
+TUNED = """\
+## The start: what others made
+The user wants the known result tuned for this machine. First put in what is there (`fps install {arg}`, or `fps lab new {arg} --ready <patch>` to go on working on it) and measure it here: that is
+the first win, and the new baseline. Then price the frame ON THIS MACHINE, because the order is another one:
+{different}
+"""
+OWN = """\
+## The start: something new
+The user wants a new result, not the known one. Read the note all the same: what failed there needs a new reason before it is tried again.
+
+"""
+TARGET = """\
+## It is for another machine: {name}
+{what}
+- What you measure on this PC is a guide, never the result. Say so with every number. The result comes from there: `fps pack {arg}`, the user copies it over, then `fps bench import {arg} ... --on {id}`.
+- Set the game here to what will be played there: {screen}, the same quality. Look at both sides, processor and graphics: the balance there is not the balance here.
+- Prefer cures that save work on both sides, or that do not depend on the maker of the graphics card. Nothing that needs hardware the other machine lacks.
+
+"""
+
+
+def for_machine(m: dict | None, arg: str) -> str:
+    from . import choose
+    return TARGET.format(name=m["name"], what=choose.describe(m), id=m["id"], screen=m.get("screen", "its resolution (ask)"), arg=arg) if m else ""
+
+
+def _quality(q: str | None) -> str:
+    if not q:
+        return "NOT ASKED YET. Ask: low, medium, high, ultra, or as it is now? Then run this command again with --quality."
+    if q == "as it is":
+        return "as the user has it now. Write the settings down before the first run."
+    return f"**{q}**, the user's choice. Set the game to it before the baseline (`fps apply --ini ... --as-chosen`, or in its menu and then `fps manual ... --as-chosen`), and keep it there on both sides. What this step alone gives is never a win of yours."
+
+
+def argument(scan: dict) -> str:
+    return '"' + (scan["path"] if scan["store"] == "folder" else re.sub("[™®©]", "", scan["name"])) + '"'
+
+
+def finished(scan: dict, chose: str, quality: str | None, patches: list[dict], fixes: list[str], target: dict | None) -> str:
+    arg = argument(scan)
+    what = (f"`fps pack {arg}`: the finished patch as a zip for that machine, with the steps in it." if target else f"`fps install {arg}`: the finished patch.") if patches else (
+        f"The known fixes, one at a time, each with `fps apply`: {', '.join(fixes) or 'see `fps scan`'}. Read each note first (`fps kb show <id>`).")
+    return FINISHED.format(name=scan["name"], chose=chose, quality=_quality(quality), what=what, arg=arg, target=for_machine(target, arg))
+
+
 def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, limit: str | None, fps: str,
-          wiki: dict | None = None, wanted: float | None = None) -> str:
-    arg = '"' + (scan["path"] if scan["store"] == "folder" else re.sub("[™®©]", "", scan["name"])) + '"'
+          wiki: dict | None = None, wanted: float | None = None, quality: str | None = None, start: str = "", different: list[str] | None = None, target: dict | None = None) -> str:
+    """`hw`: the machine it is for. `different`: how that one differs from the machine the known result comes from, and the ideas for it."""
+    arg = argument(scan)
     ac = ", ".join(scan["anticheat"])
     facts = [f"{scan['name']}: {scan['engine'] or 'unknown engine'} {scan['engine_detail']}".strip(),
              f"{scan['bits']}-bit" if scan["bits"] else "", "/".join(scan["apis"] or scan["apis_possible"]),
@@ -121,7 +182,8 @@ def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, 
         cap = "the game itself has none known. V-Sync, the driver or the monitor can still cap it."
     if found_keys:
         cap += f" In its config files: {found_keys}."
-    return BRIEF.format(benchmark=benchmark, cap=cap, target=(f"**{wanted:g} real fps**, the user's own number. " if wanted else "") + display.target(hw.get("displays") or [], scan.get("resolution") or []),
+    begin = {"tuned": TUNED.format(arg=arg, different="\n".join(f"- {x}" for x in different or ["nothing special is known about it"])), "own": OWN}.get(start, "") + for_machine(target, arg)
+    return BRIEF.format(quality=_quality(quality), start=begin, benchmark=benchmark, cap=cap, target=(f"**{wanted:g} real fps**, the user's own number. " if wanted else "") + display.target(hw.get("displays") or [], scan.get("resolution") or []),
         name=scan["name"], times=times, permission=CAREFUL.format(ac=ac) if ac else BOLD,
         upper_rungs=UPPER_CAREFUL if ac else UPPER.format(arg=arg),
         prove=f"fps bench run {arg} --label <new>` and `fps bench compare {arg} baseline <new>" if ac else f"fps lab prove {arg} --name <idea> --flip <key> --scene \"<the spot>\" --same-picture", proof=proof + "\n" if proof else "", arg=arg, fps=fps,

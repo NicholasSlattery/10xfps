@@ -49,11 +49,12 @@ def touch(game: str) -> None:
 
 # --- the goal --------------------------------------------------------------------------------------------------------
 
-def set_goal(game: str, times: str, complaint: str | None, hz: int | None, careful: bool, wanted: float | None = None) -> dict:
+def set_goal(game: str, times: str, complaint: str | None, hz: int | None, careful: bool, wanted: float | None = None, **chosen) -> dict:
+    """`chosen`: what the user picked before the work: start, chose (their words), quality, target (another machine)."""
     b = read(game)
     old = b["goal"] or {}
     b["goal"] = {"times": times, "complaint": complaint or old.get("complaint"), "fps": wanted or old.get("asked") or hz or 60, "asked": wanted or old.get("asked"), "careful": careful,
-                 "since": old.get("since") or time.time()}
+                 "since": old.get("since") or time.time(), **{k: chosen.get(k) or old.get(k) for k in ("start", "chose", "quality", "target")}}
     b.setdefault("said", time.time())
     b["touched"] = time.time()
     b.pop("stopped", None)
@@ -76,9 +77,15 @@ def results(game: str) -> list[dict]:
         runs = r.get("runs") or []
         if len(runs) >= bench.MIN_RUNS:
             out.append({"label": r["label"], "scene": r.get("scene"), "fps": round(sum(x["avg_fps"] for x in runs) / len(runs), 1), "trade": bool(r.get("trade")),
-                        "built_in": bool(r.get("built_in")), "installed": r.get("installed"), "order": (runs[0].get("at", ""), r["label"] != "baseline", p.stat().st_mtime)})
+                        "built_in": bool(r.get("built_in")), "on": r.get("on", ""), "installed": r.get("installed"), "order": (runs[0].get("at", ""), r["label"] != "baseline", p.stat().st_mtime)})
     since = time.strftime("%Y-%m-%d %H:%M", time.localtime((read(game)["goal"] or {}).get("since", 0)))
+    there = _target(read(game)).get("id", "")
+    out = [r for r in out if r["on"] == there] or [r for r in out if not r["on"]]  # as soon as the machine it is for has numbers, only those count
     return sorted([r for r in out if r["order"][0] >= since] or out, key=lambda r: r["order"])  # numbers from before this goal belong to another story
+
+
+def _target(b: dict) -> dict:
+    return (b["goal"] or {}).get("target") or {}
 
 
 def progress(b: dict) -> dict:
@@ -86,7 +93,7 @@ def progress(b: dict) -> dict:
     every = [r for r in results(b["game"]) if not r["trade"]]
     fps, label = best(b["game"])
     out = {"fps": fps, "label": label, "times": 1.0, "from": fps, "to": fps, "factor": factor(b), "dream": round(every[0]["fps"] * factor(b)) if every else 0,
-           "same_spot": bool(every) and next(r["scene"] for r in every if r["label"] == label) == every[0]["scene"]}
+           "elsewhere": bool(_target(b)) and not any(r["on"] for r in every), "same_spot": bool(every) and next(r["scene"] for r in every if r["label"] == label) == every[0]["scene"]}
     first: dict = {}
     for r in every:  # only the same spot can be compared
         a = first.setdefault(r["scene"], r["fps"])
@@ -102,6 +109,8 @@ def progress_text(b: dict) -> str:
     if not r["fps"]:
         return f"Nothing measured yet. Goal {r['factor']:g}x; {name}: {screen:g} fps"
     L = f"{r['fps']:g} fps now, {r['times']:.2f}x of {r['factor']:g}x" + (f" ({r['from']:g} -> {r['to']:g} in the same spot)" if r["times"] > 1 else "") + f". {r['factor']:g}x would be {r['dream']:g} fps; {name}: {screen:g} fps"
+    if r["elsewhere"]:
+        L += f". MEASURED ON THIS PC, not on the {_target(b)['name']} it is for"
     return L + (", reached" if r["fps"] >= 0.97 * screen else f", {1000 / r['fps'] - 1000 / screen:.1f} ms per frame away")
 
 
@@ -385,7 +394,11 @@ def winner(b: dict) -> str | None:
             and m.get("leaves") and m.get("t", 0) / 1e9 > max(t["at"] for t in wins)]
     if not mine:
         return "What won in the lab is not in the user's game yet: `fps lab keep`, close the game, `fps lab off`, `fps apply`, then one start."
-    m = mine[-1]
+    return _ran(mine[-1])
+
+
+def _ran(m: dict) -> str | None:
+    """Did the game run with this patch once, with all of it in use?"""
     logs = [p for base, patterns, _ in m["leaves"] for x in patterns for p in Path(base).glob(x) if p.stat().st_mtime > m["t"] / 1e9]
     if not logs:
         return f"{m['name']} is installed, but the game has not run with it once. Start it, look, and read its log: only then does the user have it."
@@ -397,6 +410,30 @@ def winner(b: dict) -> str | None:
         return (f"{m['name']} runs, but these keys are on and nothing has asked for them yet: {calls[-1]}. Play until the place where they count. Still so? Then that code is not wired up in the finished patch, "
                 "and the user does not have what you measured.")
     return None
+
+
+def _finished(b: dict) -> dict:
+    """The user chose what others made already. Then the work is done when that is in, ran once, and is whole."""
+    from . import patch
+    no, yes, goal = [], [f"The user chose what is there already: \"{b['goal'].get('chose')}\""], b["goal"]
+    if _target(b):
+        there = [r for r in results(b["game"]) if r["on"]]
+        (yes if there else no).append(f"Measured on the {_target(b)['name']}: {', '.join(r['label'] for r in there)}." if there else
+                                      f"Nobody has seen it run on the {_target(b)['name']}: `fps pack`, the user copies it over and starts the game there once, then `fps bench import --on {_target(b)['id']}`.")
+        return {"ok": not no, "open": no, "done": yes}
+    now = [m for m in changes.history() if m["game"] == b["game"] and not m["undone"] and m["name"] != "lab"]
+    ours = [m for m in now if m["name"] in patch.ready()]
+    if not ours and not any(m.get("t", 0) / 1e9 > goal["since"] for m in now):
+        no.append("Nothing of it is in the game yet: `fps install` for a finished patch, `fps apply` for a known fix.")
+    for m in ours:
+        ini = home() / "patches" / m["name"] / f"{m['name']}.ini"
+        if missing := _ran(m):
+            no.append(missing)
+        elif ini.is_file() and re.search(r"(?m)^save=", ini.read_text("utf-8-sig", "replace")):
+            no.append(f"One part of {m['name']} is still missing. The game ran once, so now: `fps install` again.")
+    pair = [r["label"] for r in results(b["game"])]
+    yes.append(f"Measured on this PC: {', '.join(pair)}." if len(pair) > 1 else "Not measured on this PC. So tell the user the number from the other machine as what it is: from another machine.")
+    return {"ok": not no, "open": no, "done": yes}
 
 
 def _hitches(b: dict, label: str) -> str | None:
@@ -419,6 +456,10 @@ def quit_check(game: str, timer: bool, rungs: tuple = (), final: bool = True) ->
     out = {"fps": fps, "target": target, "progress": progress_text(b)}
     if b.get("stopped"):
         return {"ok": True, "open": [], "done": [f"The user said to stop: \"{b['stopped']}\""] + ([f"STILL MISSING, tell the user: {w}"] if (w := winner(b)) else []), **out}
+    if b["goal"].get("start") == "finished":
+        return {**_finished(b), **out}
+    if r["elsewhere"]:
+        no.append(f"Nothing was measured on the {_target(b)['name']} yet, and that is what it is for: `fps pack`, let the user run it there, then `fps bench import --on {_target(b)['id']}`.")
     if hitch := _hitches(b, label):
         no.append(hitch)
     shown = bench.read(game, label) if label else {}
@@ -492,9 +533,19 @@ def lock(game: str, arg: str, kind: str, user_asked: str | None, timer: bool, ru
     """Settings that lower the picture, and generated frames, wait until the real work is done. Or until the user asks for them."""
     if user_asked:
         return
-    if not quit_check(game, timer, rungs, final=False)["ok"]:
+    if (read(game)["goal"] or {}).get("start") == "finished" or not quit_check(game, timer, rungs, final=False)["ok"]:  # taking over a patch was no work on this game
         raise Fail(f"That is {kind}, and it is locked: the expensive steps are not dealt with yet. `fps quit-check \"{arg}\"` lists them. "
                    "If the user asked for exactly this: --user-asked \"<their words>\".")
+
+
+def as_chosen(game: str) -> None:
+    """Bringing the game to the picture quality the user chose is no trade and no win, as long as nothing was measured yet: then both sides have it."""
+    g = read(game)["goal"] or {}
+    if g.get("quality") in (None, "as it is"):
+        raise Fail("The user chose no quality to set. First: fps goal ... --quality <what they said>.")
+    since = time.strftime("%Y-%m-%d %H:%M", time.localtime(g["since"]))
+    if read(game)["tries"] or any(x.get("at", "") >= since for p in bench.runs_dir(game).glob("*.json") if not p.name.startswith("profile-") for x in json.loads(p.read_text("utf-8")).get("runs", [])):
+        raise Fail("Something was measured already, so this setting would be on one side only. Now it is a trade: --trade \"<what gets worse>\".")
 
 
 def looks_like_trade(names: list[str]) -> str | None:
@@ -556,6 +607,8 @@ def report(game: str, changes: list[dict]) -> str:
     b = read(game)
     r = progress(b)
     L = [f"# {game}", "", f"**{progress_text(b)}.**"]
+    if b["goal"] and (b["goal"].get("quality") or _target(b)):
+        L += ["", f"Picture quality the user plays at: {b['goal'].get('quality') or 'not asked'}, the same on both sides." + (f" Optimized for: {_target(b)['name']}." if _target(b) else "")]
     if (w := winner(b)):
         L += ["", f"**The user does not have the result yet.** {w}"]
     groups: dict = {}

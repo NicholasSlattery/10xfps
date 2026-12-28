@@ -1,15 +1,18 @@
 """Finished patches that come with the skill, installed with one command: `fps install "<game>"`.
 
-What the head of templates/ready/<name>.c says: game (the exe), build (its time stamp: every address belongs to one version), ini (the keys, all off),
-best (the values that were measured), proof (what they gave, and what nobody looked at), recipe (shaders to be made on this PC, see recipes/)."""
+What the head of templates/ready/<name>.c says: game (the exe), build (its time stamp: the version the addresses belong to, places.py finds them again in others), ini (the keys, all off),
+best (the values that were measured), part (key | side | what it gave alone | what it does), proof (what all of it gave, and what nobody looked at),
+recipe (shaders to be made on this PC, see recipes/)."""
 from __future__ import annotations
 
 import importlib
 import re
 import shutil
+import struct
+import zipfile
 from pathlib import Path
 
-from . import Fail, changes, home, patch, pe, win
+from . import Fail, changes, home, patch, pe, places, win
 
 
 def about(name: str) -> dict:
@@ -18,6 +21,7 @@ def about(name: str) -> dict:
     def said(key):
         return re.findall(rf"(?m)^(?:/\*| \*) {key}: (.+)$", head)
     return {"name": name, "game": said("game")[0], "build": next(iter(said("build")), ""), "recipe": next(iter(said("recipe")), ""), "proof": said("proof"),
+            "parts": [dict(zip(("key", "side", "alone", "what"), (y.strip() for y in x.split("|", 3)))) for x in said("part")],
             "best": dict(x.split("=", 1) for x in " ".join(said("best")).split())}
 
 
@@ -25,23 +29,41 @@ def fits(exe: str | None) -> list[dict]:
     return [about(n) for n, g in patch.ready().items() if exe and g == Path(exe).name.lower()]
 
 
-def stamp(exe: Path) -> str:
-    """The exe's time stamp, by which a patch knows its version of the game."""
-    b = exe.open("rb").read(4096)
-    at = int.from_bytes(b[60:64], "little")
-    return f"{int.from_bytes(b[at + 8:at + 12], 'little'):x}"
+def version(a: dict, exe: str | None) -> str:
+    """same: the version it was measured on. moved: another one, and every place was found in it. changed: some of the code is not the same any more."""
+    try:
+        if not exe or not a["build"]:
+            return ""
+        if places.stamp(Path(exe)) == a["build"]:
+            return "same"
+        t = places.table(_code(a))
+        return "moved" if t and not places.find(Path(exe), t)[1] else "changed"
+    except (OSError, struct.error, IndexError, ValueError, MemoryError):
+        return ""
 
 
-def _originals(folder: Path, hashes: tuple) -> bool:
-    """The game's own shaders, saved by the first start with the patch, or earlier by the lab. They stay on this PC."""
+def _code(a: dict) -> Path:
+    return patch.TEMPLATES / "ready" / f"{a['name']}.c"
+
+
+def _refuse(scan: dict, a: dict) -> Fail:
+    return Fail(f"{a['name']} does not fit your version of {scan['name']}: code it changes was itself changed by an update of the game, or the exe is packed. Nothing was changed. "
+                f"An agent with this skill can bring it up to date: templates/ready/{a['name']}.c says what each part does.")
+
+
+def _originals(folder: Path, roles: dict[str, int]) -> bool:
+    """The game's own shaders, saved by the first start with the patch, or earlier by the lab. They stay on this PC.
+    Enough of them: one for each step."""
     folder.mkdir(parents=True, exist_ok=True)
-    for h in hashes:
+    for h in roles:
         to = folder / f"{h}.dxbc"
         if not to.is_file():
             found = next((p for base in ("gpu", "lab") for p in (home() / base).glob(f"*/shaders/cs-{h}.dxbc")), None)
             if found:
                 shutil.copyfile(found, to)
-    return all((folder / f"{h}.dxbc").is_file() and _hash(folder / f"{h}.dxbc") == h for h in hashes)
+        if to.is_file() and _hash(to) != h:
+            to.unlink()
+    return {n for h, n in roles.items() if (folder / f"{h}.dxbc").is_file()} == set(roles.values())
 
 
 def _hash(p: Path) -> str:
@@ -59,9 +81,9 @@ def install(scan: dict, name: str | None = None) -> dict:
     if not a:
         raise Fail(f"There is no finished patch for {scan['name']}" + (f" called {name}" if name and there else "") + ". There are: " + ", ".join(f"{k} ({v})" for k, v in patch.ready().items()))
     exe = Path(scan["exe"])
-    if a["build"] and stamp(exe) != a["build"]:
-        raise Fail(f"{a['name']} was written for another version of {scan['name']}, and would switch itself off in yours. Nothing was changed. An agent with this skill can bring it up to date: "
-                   f"templates/ready/{a['name']}.c says what each part does.")
+    fit = version(a, scan["exe"])
+    if a["build"] and fit not in ("same", "moved"):
+        raise _refuse(scan, a)
     if win.is_running(exe.name):
         raise Fail("Close the game first.")
     mine = [m for m in changes.history() if m["game"] == scan["name"] and not m["undone"] and m["name"] == a["name"]]
@@ -71,30 +93,11 @@ def install(scan: dict, name: str | None = None) -> dict:
     where = home() / "patches" / a["name"]
     if where.exists() and not (where / "made-by-install").is_file():
         raise Fail(f"{where} is work of your own with the same name. Move it first.")
-    recipe = importlib.import_module(f"tenx.recipes.{a['recipe']}") if a["recipe"] else None
-    code, a_key = None, recipe.KEY if recipe else ""
-    if recipe and _originals(where / "originals", recipe.HASHES):
-        code = recipe.make(where / "originals", where / "work")
-        shutil.rmtree(where / "work", ignore_errors=True)
+    recipe, code = _shaders(a)
     new = where.with_name(a["name"] + ".new")  # built first: if anything goes wrong, what is installed stays installed
     shutil.rmtree(new, ignore_errors=True)
-    new.mkdir(parents=True)
     try:
-        text, ini = patch.source(scan, a["name"])
-        proxy = _place(scan, mine)
-        patch.forward(new, proxy, pe.parse(exe)["bits"])
-        (new / "patch.c").write_text(text, "utf-8")
-        shutil.copyfile(patch.TEMPLATES / "tenx.h", new / "tenx.h")
-        values = {k: v for k, v in a["best"].items() if code or not recipe or k != recipe.KEY}
-        values.update({k: v for k, v in _chosen(exe.parent / f"{a['name']}.ini", mine).items() if k in a["best"] and k in values and (k != a_key or v != "0")})
-        for k, v in values.items():
-            ini = re.sub(rf"(?m)^{k}=.*$", f"{k}={v}", ini)
-        if recipe:
-            patch.write_shaders(new, [(recipe.KEY, h, code[h] if code else None) for h in recipe.HASHES])
-            ini += "" if code else f"[shaders]\nsave={patch.plain(where / 'originals')}\n"
-        patch.write_ini(new / f"{a['name']}.ini", ini)
-        built = patch.build(new.name, a["name"])
-        patch.let_live(Path(built["dll"]), 4)
+        built, values = _build(scan, a, new, mine, recipe, code, where / "originals")
     except BaseException:
         shutil.rmtree(new, ignore_errors=True)
         raise
@@ -114,7 +117,94 @@ def install(scan: dict, name: str | None = None) -> dict:
     except Fail as e:
         changes.undo(m["id"], force=True)
         raise Fail(f"{e} Everything was taken out of the game again.") from e
-    return {**a, "id": m["id"], "values": values, "folder": str(where), "log": str(exe.parent / f"{a['name']}.log"), "missing": recipe.KEY if recipe and not code else ""}
+    return {**a, "id": m["id"], "values": values, "folder": str(where), "log": str(exe.parent / f"{a['name']}.log"), "missing": recipe.KEY if recipe and not code else "", "version": fit, "unseen": len(set(recipe.HASHES) - set(code)) if code else 0}
+
+
+def _shaders(a: dict) -> tuple:
+    """The recipe, and what it makes from the game's own shaders if they are on this PC already."""
+    recipe, where = importlib.import_module(f"tenx.recipes.{a['recipe']}") if a["recipe"] else None, home() / "patches" / a["name"]
+    if not recipe or not _originals(where / "originals", recipe.ROLES):
+        return recipe, None
+    try:
+        return recipe, recipe.make(where / "originals", where / "work")
+    finally:
+        shutil.rmtree(where / "work", ignore_errors=True)
+
+
+def _build(scan: dict, a: dict, new: Path, mine: list[dict], recipe, code: dict | None, save: Path | None) -> tuple[dict, dict]:
+    exe, key = Path(scan["exe"]), recipe.KEY if recipe else ""
+    new.mkdir(parents=True)
+    text, ini = patch.source(scan, a["name"])
+    if t := places.table(_code(a)):
+        text, lost = places.move(text, exe, t)
+        if lost:
+            raise _refuse(scan, a)
+    patch.forward(new, _place(scan, mine), pe.parse(exe)["bits"])
+    (new / "patch.c").write_text(text, "utf-8")
+    shutil.copyfile(patch.TEMPLATES / "tenx.h", new / "tenx.h")
+    values = {k: v for k, v in a["best"].items() if code or k != key}
+    values.update({k: v for k, v in _chosen(exe.parent / f"{a['name']}.ini", mine).items() if k in values and (k != key or v != "0")})
+    for k, v in values.items():
+        ini = re.sub(rf"(?m)^{k}=.*$", f"{k}={v}", ini)
+    if recipe and (code or save):
+        there = [(key, h, (code or {}).get(h)) for h in recipe.HASHES if save or h in code]
+        patch.write_shaders(new, there, recipe.ROLES)
+        ini += f"[shaders]\nsave={patch.plain(save)}\n" if any(not b for *_, b in there) else ""  # those of other settings are saved when the game shows them
+    patch.write_ini(new / f"{a['name']}.ini", ini)
+    built = patch.build(new.name, a["name"])
+    patch.let_live(Path(built["dll"]), 4)
+    return built, values
+
+
+CARRY = """{game}: {name}, for {device}
+
+NOBODY HAS TRIED THIS PATCH ON SUCH A MACHINE YET. It was measured on the PC named in the note. You are the first, so go step by step.
+
+1. This was built for the version of the game on the PC it was made on (stamp {build}). If the game there is another version, the patch switches itself off and says so in {name}.log. Then get both to the same version, or copy the exe from there over here and build it again.
+2. Copy {dll} and {name}.ini into the folder of {exe}.
+3. {load}
+4. Start the game and load a level. {name}.log, next to the exe, must say "active". No such file: the DLL was not loaded.
+5. Measure with and without it, three times each, at the same spot. Without: every key in {name}.ini at 0.
+   {measure}
+   Back on the PC: fps bench import "{game}" <the three CSV files> --label without --scene "<the spot>" --on {id}
+   and the same with --label with.
+
+Out again: delete {dll} and {name}.ini{undo}.
+{shaders}Never put it into a game with anti-cheat.
+"""
+
+
+def pack(scan: dict, device: dict, name: str | None = None) -> dict:
+    """The finished patch as a zip for another machine: built here, carried there by hand."""
+    patch.allowed(scan)
+    a = next((x for x in fits(scan["exe"]) if name in (None, x["name"])), None)
+    if not a:
+        raise Fail(f"There is no finished patch for {scan['name']}.")
+    if a["build"] and version(a, scan["exe"]) not in ("same", "moved"):
+        raise _refuse(scan, a)
+    mine = [m for m in changes.history() if m["game"] == scan["name"] and not m["undone"] and m["name"] == a["name"]]
+    recipe, code = _shaders(a)
+    new, out = home() / "patches" / f"{a['name']}.pack", home() / "packs" / f"{a['name']}-{device['id']}.zip"
+    shutil.rmtree(new, ignore_errors=True)
+    out.parent.mkdir(exist_ok=True)
+    try:
+        built, values = _build(scan, a, new, mine, recipe, code, None)
+        dll = Path(built["dll"]).name
+        load = f'WINEDLLOVERRIDES="{Path(dll).stem}=n,b"'
+        linux = device.get("os") == "linux"
+        text = CARRY.format(game=scan["name"], name=a["name"], device=device["name"], build=places.stamp(Path(scan["exe"])), dll=dll, exe=Path(scan["exe"]).name, id=device["id"],
+                            load=f"In Steam: Properties of the game, Launch options: {load} %command%\n   In Heroic (Epic, GOG): the game's settings, Advanced, environment variables: WINEDLLOVERRIDES with the value {Path(dll).stem}=n,b" if linux else "Nothing else to do: the game loads it by itself.",
+                            measure=f'MangoHud writes the frame times. Launch options for that: MANGOHUD_CONFIG="output_folder=/home/deck,log_interval=0" {load} mangohud %command%\n   Left Shift+F2 starts and stops the recording. No keyboard? Add ,autostart_log=120,log_duration=60 after log_interval=0: it records one minute, two minutes after the start.'
+                            if linux else "CapFrameX or PresentMon write the frame times.", undo=", and take the launch options away" if linux else "",
+                            shaders="It holds shaders changed from your own copy of the game: for your own machines only, do not upload or share this file.\n" if code else "")
+        out.unlink(missing_ok=True)
+        with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
+            z.write(built["dll"], dll)
+            z.write(built["ini"], f"{a['name']}.ini")
+            z.writestr("READ-ME.txt", text)
+    finally:
+        shutil.rmtree(new, ignore_errors=True)
+    return {"zip": str(out), "name": a["name"], "values": values, "text": text, "without": recipe.KEY if recipe and not code else ""}
 
 
 def _chosen(ini: Path, mine: list[dict]) -> dict:

@@ -133,11 +133,14 @@ class Watchdog(threading.Thread):
 
     def __enter__(self):
         if sys.platform == "win32":
+            C.WinDLL("kernel32").SetThreadExecutionState(0x80000003)  # nobody touches the PC during a long test: with the display asleep the game stops drawing
             self.look()
             self.start()
         return self
 
     def __exit__(self, *_):
+        if sys.platform == "win32":
+            C.WinDLL("kernel32").SetThreadExecutionState(0x80000000)
         self.over.set()
 
     def run(self):
