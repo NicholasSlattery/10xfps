@@ -46,6 +46,25 @@ Sort what you see into one of these, because each has its own cure:
 | File read on the render thread (`NtReadFile` under it) | read ahead into the file cache |
 | Memory freed and allocated again in bulk | keep and reuse it |
 
+### Worked example: Metro Exodus Enhanced Edition
+Four things this method found in one evening, in a game people call "just heavy". 25 ms per frame at the time:
+
+| Found | How it showed | Cure |
+|---|---|---|
+| Grass is sorted by size / distance², worked out again for every comparison: 4.0 ms | `_Sort` high in *costs*, one caller | work it out once per blade, radix sort: same order |
+| No controller plugged in, so all four slots are asked every frame: 1.3 ms | `XInputGetState` under the input manager, device functions below it | remember empty slots, look for new pads on another thread |
+| 96 ms hitch when the first furry animal appears | main thread waits in `backend_alloc`; at that moment the *render* thread builds a HairWorks asset | build it while loading |
+| Smaller hitch in the driver | `setup_gfx_state` stuck once | a draw state seen for the first time |
+
+Fixes for the first two were built. The new sort was 10 times faster in the test program, with identical results. **In the game: no
+measurable gain**, neither at the user's settings (graphics card at its power and heat limit) nor at 720p (76 against 72 to 75 fps, inside the
+spread). They were taken out again. A cheaper function only helps when that thread is what the frame waits for.
+
+The lesson of row three: the thread that waits is not the guilty one. Look at what the *others* did in the same milliseconds.
+
+**Replacing a whole function safely:** find it by a byte pattern that occurs once, check that its caller points to it, write a jump to yours.
+Test yours against the original method on thousands of random inputs *before* it goes near the game: same result, and how much faster.
+
 ## 2. Prove the idea cheaply
 Before building anything, make the suspected cost disappear in the crudest way (skip the call, return early, one NPC
 instead of forty). If fps does not move, the profile was misread. Go back to 1.

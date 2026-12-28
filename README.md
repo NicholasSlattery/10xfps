@@ -154,6 +154,8 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
 | `launch` | start the game through its own store, so that it is signed in |
 | `profile` | which functions in the running game eat the time, which one is stuck during a hitch, and its hot instructions |
+| `watch` | load, clocks, watts and heat of CPU and graphics card while you play, what holds them back and what sits unused |
+| `mods` | bug fixes and mods others already made for this game, judged; cheats and cracks left out |
 | `patch new / build` | the skeleton of an engine patch: a DLL the game loads by itself, with byte checks, an ini and a log |
 | `look` | does it still look the same? Butteraugli on screenshots, with a heatmap |
 | `apply` `snapshot` `manual` `changes` `undo` | change things and take them back |

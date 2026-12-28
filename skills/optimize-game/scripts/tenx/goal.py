@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import re
 
+from . import display
+
 BRIEF = """\
 # Goal: make {name} {times} faster
 
@@ -24,6 +26,7 @@ this mistake is an agent that optimized cold launch when the user had complained
 - Limit: {limit}
 - Benchmark: {benchmark}
 - Frame cap: {cap}
+- Target: {target}
 
 ## Scoreboard
 1. `fps bench run {arg} --label baseline --runs 3 --scene "<the exact spot>"` after one throwaway warm-up lap.
@@ -33,10 +36,13 @@ this mistake is an agent that optimized cold launch when the user had complained
 
 ## The ladder. Climb when a rung stops paying.
 1. **Machine.** {machine_rung}
-2. **Known fixes.** {fix_rung}
+2. **Known fixes and mods.** {fix_rung}
+   Then `fps mods {arg}`: what others built for this very game. Read what each one changes, check version and store, measure it.
 {upper_rungs}
 **Trades, last and apart.** Settings that lower the picture are not a win, they are an offer. At most 6 launches of testing;
 confirm the best; ask before applying. Report free wins and trades in two tables.
+**Generated frames, a third table.** Real fps too far below the target after all this, but steady at 50 or more? Offer frame generation
+(note `frame-generation`). It smooths motion, adds delay, and never counts as the game running faster.
 
 Tapped out? Before stopping: re-read the limit (it moves after every win), record one lap with a different
 view of the problem (hitches instead of average, loading instead of combat), and try the next rung twice.
@@ -103,7 +109,7 @@ def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, 
         cap = "the game itself has none known. V-Sync, the driver or the monitor can still cap it."
     if found_keys:
         cap += f" In its config files: {found_keys}."
-    return BRIEF.format(benchmark=benchmark, cap=cap,
+    return BRIEF.format(benchmark=benchmark, cap=cap, target=display.target(hw.get("displays") or [], scan.get("resolution") or []),
         name=scan["name"], times=times, permission=CAREFUL.format(ac=ac) if ac else BOLD,
         upper_rungs=UPPER_CAREFUL if ac else UPPER, proof=proof + "\n" if proof else "", arg=arg, fps=fps,
         complaint=complaint or "Not given. Ask one question: where does it feel worst (place, moment, or first minutes)?",

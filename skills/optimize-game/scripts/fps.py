@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import Fail, __version__, bench, caps, changes, compact, games, github, goal, hw, kb, launch, look, patch, profile, scan, storage, wiki  # noqa: E402
+from tenx import Fail, __version__, bench, caps, changes, compact, display, games, github, goal, hw, kb, launch, look, mods, patch, profile, scan, sensors, storage, wiki  # noqa: E402
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -60,6 +60,11 @@ def do_scan(a):
                  + ("  (in the game's folder; Epic's launcher does not show it)" if s["store"] == "epic" else ""))
     if s["symbols"]:
         L.append(f"  symbols     {', '.join(s['symbols'])}: `profile` can name the game's real functions")
+    if h["displays"]:
+        L.append("  screen      " + display.line(h["displays"][0]))
+    if s["resolution"]:
+        L.append("  set to      " + "; ".join(f"{r['w']}x{r['h']} ({Path(r['file']).name})" for r in s["resolution"][:3]))
+        s["warnings"] += [w for w in [display.fit(s["resolution"], h["displays"])] if w]
     if s["cap_settings"]:
         L.append("  cap/v-sync  " + "; ".join(dict.fromkeys(f"{c['key']}={c['value']} ({Path(c['file']).name})" for c in s["cap_settings"][:6])))
     L += [f"  ! {w}" for w in s["warnings"]]
@@ -79,6 +84,7 @@ def do_hw(a):
     h = hw.read()
     L = [f"{h.get('cpu')}  ({h.get('cores')} cores, {h.get('threads')} threads)"]
     L += [f"{g['name']}  driver {g.get('driver')} ({g.get('driver_date')})" for g in h["gpus"]]
+    L += [("Screen: " if i == 0 else "Also: ") + display.line(d) for i, d in enumerate(h["displays"])]
     L += [f"[{f['level']}] {f['what']}\n    {f['do']}" for f in h["findings"]] or ["Nothing stands out."]
     return h, "\n".join(L)
 
@@ -104,6 +110,18 @@ def do_wiki(a):
         g = {"name": a.game, "appid": None}
     w = wiki.look(g["name"], g.get("appid"))
     return w, f"{w['title'] or g['name']}\n" + wiki.describe(w)
+
+
+def do_mods(a):
+    try:
+        g = games.find(a.game)
+    except Fail:
+        g = {"name": a.game, "appid": None}
+    r = mods.look(g["name"], g.get("appid"))
+    text = mods.describe(r)
+    if g.get("path") and (ac := scan.scan(g)["anticheat"]):
+        text = f"! {g['name']} uses {', '.join(ac)}: read this for settings only. No mod, DLL or replaced file goes in.\n\n{text}"
+    return r, text
 
 
 def do_look(a):
@@ -143,8 +161,11 @@ def do_bench(a):
             print(f"Run {i + 1} of {a.runs}: play the scene. Recording {a.seconds} s of {exe} in {a.delay} s...",
                   file=sys.stderr, flush=True)
             csv = tmp / f"{a.label}-{len(list(tmp.glob(a.label + '-*.csv'))) + 1}.csv"
-            bench.capture(exe, a.seconds, a.delay, csv)
+            time.sleep(a.delay)
+            with sensors.Watch() as w:
+                bench.capture(exe, a.seconds, 0, csv)
             m = bench.load(csv, exe)
+            m["load"] = w.summary()
             bench.save(g["name"], a.label, m, a.scene)
             csv.unlink()  # the numbers are saved; the recording is megabytes per run
             out.append(m)
@@ -152,6 +173,7 @@ def do_bench(a):
          f"{m['hitches_per_min']} hitches/min" for i, m in enumerate(out)]
     limits = {m["limit"] for m in out if m.get("limit")}
     L += [bench.LIMITS[x] for x in sorted(limits)]
+    L += [sensors.describe(out[-1]["load"])] if out and out[-1].get("load") else []
     L += bench.repeated_text(bench.repeated(bench.read(g["name"], a.label)["runs"]))
     held = next((m for m in out if m.get("cap")), None)
     if held:
@@ -193,6 +215,9 @@ def do_profile(a):
     if a.code:
         text = profile.disassemble(profile.load(folder, a.label), a.code)
         return {"code": text}, text
+    if a.costs:
+        r = profile.load(folder, a.label)
+        return {"costs": r["costs"], "tree": r["tree"]}, profile.cost_text(r, a.fps)
     if s["anticheat"]:
         raise Fail(f"{s['name']} uses {', '.join(s['anticheat'])}, which treats a profiler as an attack. Not done.")
     exe = a.process or Path(s["exe"] or "").name
@@ -204,6 +229,15 @@ def do_profile(a):
     path.write_text(json.dumps(r), "utf-8")
     return {k: v for k, v in r.items() if k != "functions"}, (
         profile.describe(r) + f"\n\nSee the hot instructions of one: {ME} profile \"{a.game}\" --label {a.label} --code \"<module+0x...>\"")
+
+
+def do_watch(a):
+    if a.delay:
+        time.sleep(a.delay)
+    with sensors.Watch() as w:
+        time.sleep(a.seconds)
+    s = w.summary()
+    return s, sensors.describe(s)
 
 
 def do_patch(a):
@@ -372,6 +406,8 @@ def main(argv=None) -> int:
     x.add_argument("after")
     c = cmd("wiki", do_wiki, "ask PCGamingWiki: built-in benchmark, frame cap, how to lift it and what breaks")
     c.add_argument("game")
+    c = cmd("mods", do_mods, "mods and bug fixes other people already made for this game, each judged")
+    c.add_argument("game")
     c = cmd("look", do_look, "does it still look the same? Butteraugli on screenshots")
     c.add_argument("--before", nargs="+", required=True, help="two or more shots of the unchanged game, same spot")
     c.add_argument("--after", nargs="+", required=True, help="one or more shots with the change")
@@ -393,9 +429,14 @@ def main(argv=None) -> int:
     c.add_argument("--seconds", type=float, default=20)
     c.add_argument("--delay", type=float, default=0)
     c.add_argument("--hz", type=int, default=250)
-    c.add_argument("--threads", type=int, default=6, help="how many of the busiest threads")
+    c.add_argument("--threads", type=int, default=8, help="how many of the busiest threads")
     c.add_argument("--process")
     c.add_argument("--code", metavar="FUNCTION", help="show this recorded function's machine code with the hot spots")
+    c.add_argument("--costs", action="store_true", help="show a recorded profile as a price list and a call tree of the main thread")
+    c.add_argument("--fps", type=float, help="with --costs: the fps while recording, to print milliseconds per frame")
+    c = cmd("watch", do_watch, "load, clocks, power and heat of CPU and graphics card while the game runs, and what is not used")
+    c.add_argument("--seconds", type=float, default=30)
+    c.add_argument("--delay", type=float, default=0)
     c = cmd("patch", do_patch, "start and build a native patch: a DLL the game loads by itself")
     c.add_argument("what", choices=["new", "build"])
     c.add_argument("game", nargs="?")

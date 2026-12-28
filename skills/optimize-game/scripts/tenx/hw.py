@@ -7,10 +7,12 @@ import shutil
 import subprocess
 import sys
 
+from . import display
+
 PS = r"""
 $ErrorActionPreference='SilentlyContinue'
 $cpu=Get-CimInstance Win32_Processor | Select-Object -First 1
-$gpu=@(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{name=$_.Name;driver=$_.DriverVersion;driver_date=if($_.DriverDate){$_.DriverDate.ToString('yyyy-MM-dd')};hz=$_.CurrentRefreshRate;max_hz=$_.MaxRefreshRate;w=$_.CurrentHorizontalResolution;h=$_.CurrentVerticalResolution} })
+$gpu=@(Get-CimInstance Win32_VideoController | ForEach-Object { [ordered]@{name=$_.Name;driver=$_.DriverVersion;driver_date=if($_.DriverDate){$_.DriverDate.ToString('yyyy-MM-dd')}} })
 $ram=@(Get-CimInstance Win32_PhysicalMemory | ForEach-Object { [ordered]@{gb=[math]::Round($_.Capacity/1GB);rated=$_.Speed;running=$_.ConfiguredClockSpeed;slot=$_.DeviceLocator;bank=$_.BankLabel} })
 $dg=Get-CimInstance -Namespace root\Microsoft\Windows\DeviceGuard Win32_DeviceGuard
 $bat=Get-CimInstance Win32_Battery | Select-Object -First 1
@@ -21,7 +23,7 @@ $bg=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR')
 $plan=(powercfg /getactivescheme) -join ' '
 $os=Get-CimInstance Win32_OperatingSystem
 $top=@(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 6 | ForEach-Object { [ordered]@{name=$_.ProcessName;mb=[math]::Round($_.WorkingSet64/1MB)} })
-$over=@(Get-Process | Where-Object { $_.ProcessName -match '^(RTSS|MSIAfterburner|Discord|Overwolf|GameBar|NVIDIA Overlay|obs64|wallpaper64|wallpaper32|iCUE|ArmouryCrate.*)$' } | Select-Object -ExpandProperty ProcessName -Unique)
+$over=@(Get-Process | Where-Object { $_.ProcessName -match '^(RTSS|MSIAfterburner|Discord|Overwolf|GameBar|NVIDIA Overlay|NVIDIA Broadcast|Medal|obs64|wallpaper64|wallpaper32|iCUE|ArmouryCrate.*)$' } | Select-Object -ExpandProperty ProcessName -Unique)
 [ordered]@{cpu=$cpu.Name.Trim();cores=$cpu.NumberOfCores;threads=$cpu.NumberOfLogicalProcessors;gpus=$gpu;ram=$ram;hvci=($dg.SecurityServicesRunning -contains 2);battery=[bool]$bat;on_ac=(-not $bat -or $bat.BatteryStatus -ne 1);hags=$hags;game_mode=$gm;background_recording=$bg;plan=$plan;os=$os.Caption;build=$os.BuildNumber;free_ram_gb=[math]::Round($os.FreePhysicalMemory/1MB,1);top=$top;overlays=$over} | ConvertTo-Json -Depth 4 -Compress
 """
 NV = ["name", "memory.total", "memory.used", "driver_version", "pcie.link.width.current", "pcie.link.width.max",
@@ -54,6 +56,7 @@ def read() -> dict:
             bar = re.search(r"BAR1 Memory Usage\s+Total\s+: (\d+) MiB", _run(["nvidia-smi", "-q", "-d", "MEMORY"], 20))
             if bar:
                 hw["nvidia"]["bar1_mb"] = int(bar[1])
+    hw["displays"] = display.read()
     hw["findings"] = findings(hw)
     hw["facts"] = sorted(facts(hw))
     return hw
@@ -85,10 +88,8 @@ def findings(hw: dict) -> list[dict]:
         if r["running"] < r["rated"] * 0.9:
             add("fix", f"Memory runs at {r['running']} MT/s but is rated for {r['rated']}.",
                 "Turn on XMP/EXPO in the BIOS, if the CPU and board support that speed.")
-    for g in hw["gpus"]:
-        if g.get("hz") and g.get("max_hz") and g["hz"] < g["max_hz"] * 0.9:
-            add("check", f"Display on {g['name']} runs at {g['hz']} Hz; the adapter reports up to {g['max_hz']} Hz.",
-                "Settings > System > Display > Advanced display. Ignore if the monitor itself tops out here.")
+    for f in display.findings(hw.get("displays") or []):
+        add(*f)
     if hw.get("hvci"):
         add("tradeoff", "Memory integrity (HVCI) is on. Microsoft lists turning it off as a gaming performance option.",
             "Usually leave it on: it is a security feature, and some anti-cheats require it. The user decides, never the agent.")
@@ -122,6 +123,12 @@ def findings(hw: dict) -> list[dict]:
     if (hw.get("free_ram_gb") or 99) < 4:
         add("fix", f"Only {hw['free_ram_gb']} GB of memory is free.",
             "Biggest users: " + ", ".join(f"{t['name']} {t['mb']} MB" for t in hw.get("top", [])[:4]) + ".")
+    if "NVIDIA Broadcast" in (hw.get("overlays") or []):
+        add("check", "NVIDIA Broadcast is running: its noise and camera effects are AI on the same graphics card the game needs.",
+            "Close it while playing without a call, and measure once without it.")
+    if "NVIDIA Overlay" in (hw.get("overlays") or []):
+        add("check", "NVIDIA's overlay is running. Its Instant Replay records video all the time you play, if it is on.",
+            "Alt+Z: look at Instant Replay, or for its icon in a screenshot of the game. Measure once with it off.")
     if hw.get("overlays"):
         add("check", "Overlays or background tools running: " + ", ".join(hw["overlays"]) + ".",
             "Test once with them closed. Keep them if the numbers do not move.")

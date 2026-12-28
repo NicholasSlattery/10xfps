@@ -4,29 +4,33 @@
 #pragma comment(lib, "version.lib")
 __declspec(dllimport) int load_fur(int);
 static volatile double sink;
-__declspec(noinline) double burn(int n) {
+__declspec(noinline) double burn(double ms) { /* by the clock, so that a changing CPU speed does not matter */
     double x = 1;
-    for (int i = 0; i < n; i++) x = x * 1.0000001 + 0.5 / x;
+    LARGE_INTEGER f, a, b;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&a);
+    do {
+        for (int i = 0; i < 20000; i++) x = x * 1.0000001 + 0.5 / x;
+        QueryPerformanceCounter(&b);
+    } while ((b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart < ms);
     return x;
 }
-__declspec(noinline) __declspec(dllexport) void frame(int i, int n) {
+__declspec(noinline) __declspec(dllexport) void frame(int i) {
     char pad[600];
     memset(pad, i, sizeof pad);
-    sink = burn(n) + pad[i % 600];
+    sink = burn(5) + pad[i % 600];
     if (i % 100 == 50) sink += load_fur(i);
     Sleep(1);
 }
 int main(int argc, char **argv) {
     LARGE_INTEGER f, a, b;
     DWORD unused;
-    int n = 100000, frames = argc > 1 ? atoi(argv[1]) : 400;
+    int frames = argc > 1 ? atoi(argv[1]) : 400;
     GetFileVersionInfoSizeA("kernel32.dll", &unused); /* so that version.dll is imported */
     QueryPerformanceFrequency(&f);
-    QueryPerformanceCounter(&a); sink = burn(n); QueryPerformanceCounter(&b);
-    n = (int)(n * 0.005 / ((b.QuadPart - a.QuadPart) / (double)f.QuadPart));
     puts("FrameTime");
     for (int i = 0; i < frames; i++) {
-        QueryPerformanceCounter(&a); frame(i, n); QueryPerformanceCounter(&b);
+        QueryPerformanceCounter(&a); frame(i); QueryPerformanceCounter(&b);
         printf("%.3f\n", (b.QuadPart - a.QuadPart) * 1000.0 / f.QuadPart);
         fflush(stdout);
     }

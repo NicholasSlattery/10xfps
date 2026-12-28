@@ -17,7 +17,8 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
 
 ## The loop
 
-1. **Look.** `fps scan "<game>"`, `fps hw` and `fps wiki "<game>"` (built-in benchmark? frame cap? what breaks above it?). If a note on this game is listed, read it first: `fps kb show <id>`.
+1. **Look.** `fps scan "<game>"`, `fps hw`, `fps wiki "<game>"` (built-in benchmark? frame cap? what breaks above it?) and
+   `fps mods "<game>"` (what did others already fix?). If a note on this game is listed, read it first: `fps kb show <id>`.
    Run `fps kb sync` first if you have network: someone may have solved this game last week.
 2. **Ask once, all together, and only what the user has not said.**
    - *Where does it feel worst?* "Everywhere" means the busiest scene.
@@ -27,7 +28,7 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
    Why it is worded that way: `references/delusional-goals.md`.
 4. **Measure before touching anything.** See *Measuring*. The first result names the limit, and the limit decides
    which fixes can work at all.
-5. **Climb: first what costs the user nothing.** Machine, known fixes, then **the code** (see *Into the code*), layer swaps, new
+5. **Climb: first what costs the user nothing.** Machine, known fixes and mods (see *Mods and bug fixes*), then **the code** (see *Into the code*), layer swaps, new
    engine. One change at a time, each measured, each undoable. Nothing in the notes for this game, or stuck? `fps radar --discover`, then search the web for
    "<game> performance fix", "<engine> <symptom> fix" and the game's PCGamingWiki page (the scan prints the link).
 6. **Then the trades.** Settings that lower the picture: at most 6 launches or 20 minutes of testing, single passes, the likely
@@ -35,11 +36,37 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
 7. **Shrink.** Drop changes one by one and keep the smallest set that holds the win.
 8. **Save disk space, last.** `fps compact "<game>"` estimates what Windows' own compression would save, without changing
    anything. Worth it: say so, `--apply`, and measure once more. Slower? Undo it. (Note `compress-files`.)
-9. **Report and remember.** Two tables: **free wins** (same picture) and **trades** (what they cost). Then what is installed, how to undo it, what did nothing. Then write the note
+9. **Report and remember.** Three tables, never mixed: **free wins** (same picture), **trades** (what they cost), **generated
+   frames** (if any). First line: real fps now against what the screen can show. Then what is installed, how to undo it, what did nothing. Then write the note
    (*Remembering*). A failed attempt written down is worth as much as a win.
 
 Do steps 1 to 4 without asking permission: they only read. Before the first change to the game's files, say in one or
 two sentences what you will install and that it can be undone.
+
+## Aim at the screen
+
+`fps scan` prints what the main screen can show and what the game is set to. The refresh rate is the target: 120 Hz means 8.3 ms per
+frame, and 60 fps is halfway, not done.
+
+- **Wrong resolution first.** Below the screen's own, or another shape (16:9 on a 16:10 laptop: black bars)? Tell the user. Measure
+  at the screen's real resolution, and check what the game *really* sets while it runs, not only its config file.
+- **Say the hidden number too.** With DLSS, FSR or XeSS the game draws smaller than it says: Quality 67%, Balanced 58%, Performance
+  50% of each side. 2560x1440 at Balanced is drawn at 1485x835. If it looks like 1080p, that is why.
+- **Turn the gap into milliseconds**: 16.5 ms now, 8.3 wanted, 8.2 to find. List which function, pass or fix could give how many.
+- Can it not be reached with real frames? Say so with the numbers. Then, and only then, frame generation, as an offer.
+- A laptop has more screens to ask about: is it played on an external one? Then that one is the target.
+
+## Mods and bug fixes
+
+`fps mods "<game>"` lists the game's known bugs and fixes, judged GitHub projects and OptiScaler support. Then search on: Nexus Mods, the
+game's forum, "<game> <symptom> cause". You are looking for **something that changes how the game works**, not another settings file.
+
+- For each candidate, one line: what it changes in the engine, for which version and store, what it should move, how you will see it.
+- Config packs with a list of values are settings. Take them apart: keep what does not touch the picture, treat the rest as trades.
+- Forum cures ("turn off Game Mode") are guesses. Test the ones that fit the profile, one at a time, or leave them out.
+- **Read the source of good mods even if you do not install them.** Someone who hooked this engine has written down where its passes
+  and functions are. That can save you days in your own patch.
+- One game-specific fix that is measured is worth more than ten tweaks. None exists? Write it: next section.
 
 ## Into the code
 
@@ -50,8 +77,12 @@ Not optional. In every game without anti-cheat, do at least steps 1 to 3 before 
    does not do that: some function does something expensive there, every time. This is the best target there is, also when the
    graphics card is the limit.
 2. **Profile.** While the bad moment plays: `fps profile "<game>" --seconds 30`. No admin, no injection. It names the functions
-   that eat the time, who waits for whom, and which one was `STUCK` during a hitch. `--code "<function>"` shows its hot
+   that eat the time, who waits for whom, and which one was `STUCK` during a hitch. `symbols` in the scan? Then with real names. `--code "<function>"` shows its hot
    instructions.
+   **Then price everything**: `fps profile "<game>" --costs --label <label> --fps <fps while recording>` prints every expensive function in
+   milliseconds per frame, and the main thread's work as a tree: who asked for it. Go down the list from the top and ask of each
+   line: *must this be done every frame, on this thread, this way?* Usual answers that are bugs: sorting again what hardly changed,
+   working out the same number for every comparison, asking Windows for a device that is not there, `Sleep` in a frame.
 3. **Name a cause** in one sentence: "X compiles a shader on the render thread the first time fur is seen". Or say plainly that the
    profile shows none, and why.
 4. **Prove it cheaply, then patch.** `fps patch new "<game>" --name <fix>` gives a DLL the game loads by itself, with pattern search,
@@ -94,6 +125,32 @@ fps bench compare "<game>" baseline dxvk
 - Match the metric to the complaint: stutter is 1% low, 0.1% low and hitches per minute, not average fps.
 - No way to capture? The game's own benchmark (`bench import` reads Metro's `b_res.tmp` as it is), or CapFrameX/MangoHud with `fps bench import`. Nothing at all? Then say
   the result is **not measured**. Never fill in a number from an article or from memory as if it were the user's.
+
+## Look at the game, not only at the numbers
+
+- After the first run and again before you report, **take screenshots while it plays and open them.** Is it sharp? Does it fill the
+  screen? Which places are slow (fps in the picture)? An icon in a corner: a recorder or overlay is running and costs frames.
+- An average hides the bad part. 61 fps can be 77 in a dark room and 47 outside; the user feels the 47. Report the slowest place.
+- A test at an ugly setting (very low resolution, to load only the CPU)? **Tell the user before it starts** what they will see and why,
+  and that their own settings stay as they are.
+- Runs back to back heat a laptop up, and the later ones lose. Swap the order (A B B A), or let it cool to the same temperature first.
+- **The function got faster, the game did not?** Then it is not a win. Take the patch out again and write down why: usually the graphics
+  card or heat is the limit.
+
+## What is not used?
+
+`fps profile` and `fps bench run` also record load, clocks, watts and heat; `fps watch --seconds 60` does only that. Read it as a map of
+what is left:
+
+- **Graphics card under about 90%**: the CPU, a wait or a cap is in the way. More graphics tweaks will do nothing.
+- **Graphics card held back by power or heat**: every saved millisecond of GPU work counts double, because it also cools. On a laptop
+  check the maker's performance mode, that it is plugged in, and the vents. Advice for the user, not for you to change.
+- **CPU "10% busy" is not idle.** One thread at its limit holds the game while 19 others wait. Look at the busiest thread and at
+  *busy* per thread in the profile, never at the average.
+- **Idle CPU threads and a full main thread**: that is the opening for a patch. Make the work cheaper first, then move it.
+- **Main thread waits for the graphics card** (a fence, a surface lock)? Its other savings show up as fps only once the card is faster.
+  Say so, and measure at settings where the CPU is the limit as well.
+- **Video memory full** (above 93%): textures travel over the bus, which hitches. Only there do smaller textures help.
 
 ## Reading the limit
 

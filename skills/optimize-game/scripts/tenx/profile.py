@@ -16,7 +16,7 @@ import time
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import Fail
+from . import Fail, sensors
 
 STACK = 48 << 10
 NONVOL = ("rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15")
@@ -71,12 +71,32 @@ class Module:
     """A loaded DLL or EXE, seen through `read(address, size)`, so a decrypted-in-memory exe works as well."""
 
     def __init__(self, name: str, base: int, size: int, read):
-        self.name, self.base, self.size, self.read = name, base, size, read
+        self.name, self.base, self.size, self._live, self._disk = name, base, size, read, None
         self._funcs = self._exports = None
         self._unwind: dict[int, tuple] = {}
         self.bits = 64
         self.path, self.symbols = "", None
         self.named: dict[str, int] = {}
+
+    def read(self, addr: int, n: int) -> bytes:
+        """From the running game; from its file once the game has closed, so a recording is never lost."""
+        try:
+            return self._live(addr, n)
+        except OSError:
+            if not self.path:
+                raise
+        if self._disk is None:
+            raw = Path(self.path).read_bytes()
+            pe = struct.unpack_from("<I", raw, 0x3C)[0]
+            count, opt = struct.unpack_from("<H", raw, pe + 6)[0], struct.unpack_from("<H", raw, pe + 20)[0]
+            parts = [struct.unpack_from("<4I", raw, pe + 24 + opt + i * 40 + 8) for i in range(count)]
+            self._disk = raw, [(0, 0x1000, 0, 0x1000)] + [(va, max(vs, rs), at, rs) for vs, va, rs, at in parts]
+        raw, parts = self._disk
+        rva = addr - self.base
+        for va, size, at, there in parts:
+            if va <= rva < va + size and rva - va + n <= there:
+                return raw[at + rva - va:at + rva - va + n]
+        raise OSError(f"cannot read {addr:#x}")
 
     def _dir(self, index: int) -> tuple[int, int]:
         head = self.read(self.base, 0x1000)
@@ -334,6 +354,10 @@ class Process:
                     out[e.tid] = h
         return out
 
+    def gone(self) -> bool:
+        code = C.c_uint32()
+        return not self.k.GetExitCodeProcess(C.c_void_p(self.h), C.byref(code)) or code.value != 259
+
     def cpu(self, h: int) -> float:
         t = [C.c_uint64() for _ in range(4)]
         self.k.GetThreadTimes(h, *(C.byref(x) for x in t))
@@ -347,7 +371,17 @@ class Process:
             return text
         return ""
 
-    def stop(self, h: int, buf) -> tuple[dict, bytes] | None:
+    def top(self, h: int) -> int:
+        """Where this thread's stack begins, so that only the used part is copied."""
+        info = C.create_string_buffer(48)
+        try:
+            if self.wow or C.WinDLL("ntdll").NtQueryInformationThread(C.c_void_p(h), 0, info, 48, None):
+                return 0
+            return struct.unpack("<Q", self.read(struct.unpack_from("<Q", info, 8)[0] + 8, 8))[0]
+        except OSError:
+            return 0
+
+    def stop(self, h: int, buf, top: int = 0) -> tuple[dict, bytes] | None:
         """Registers and stack of one thread. The thread is stopped only while they are copied."""
         k, ctx = self.k, C.addressof(buf)
         if self.wow:
@@ -362,7 +396,8 @@ class Process:
             if not (k.Wow64GetThreadContext if self.wow else k.GetThreadContext)(h, ctx):
                 return None
             sp = struct.unpack_from("<I", buf, 0xC4)[0] if self.wow else struct.unpack_from("<Q", buf, 0x98)[0]
-            stack, n, got = C.create_string_buffer(STACK), STACK, C.c_size_t()
+            n = min(STACK, top - sp) if top > sp else STACK
+            stack, got = C.create_string_buffer(n), C.c_size_t()
             while n >= 512 and not k.ReadProcessMemory(self.h, sp, stack, n, C.byref(got)):
                 n //= 2  # past the end of a shallow stack
         finally:
@@ -377,7 +412,7 @@ class Process:
 
 # --- recording and reading the result --------------------------------------------------------------------------------
 
-def record(exe: str, seconds: float, hz: int = 250, count: int = 6) -> dict:
+def record(exe: str, seconds: float, hz: int = 250, count: int = 8) -> dict:
     p = Process(exe)
     handles = p.threads()
     first = {t: p.cpu(h) for t, h in handles.items()}
@@ -388,31 +423,43 @@ def record(exe: str, seconds: float, hz: int = 250, count: int = 6) -> dict:
     ctx = (C.c_char * 1232).from_buffer(raw, -C.addressof(raw) % 16)  # Windows wants it aligned to 16 bytes
     winmm = C.WinDLL("winmm")
     winmm.timeBeginPeriod(1)
-    shots, begin, cost = [], time.perf_counter(), 0.0
+    shots, begin, cost, last = [], time.perf_counter(), 0.0, {}
+    tops = {t: p.top(handles[t]) for t in chosen}
     before = {t: p.cpu(handles[t]) for t in chosen}
+    watch = sensors.Watch().__enter__()
     try:
         while (now := time.perf_counter() - begin) < seconds:
+            if len(shots) % 500 < count and p.gone():
+                break
             for t in chosen:
-                s = p.stop(handles[t], ctx)
+                s = p.stop(handles[t], ctx, tops[t])
                 if s:
+                    if s == last.get(t):
+                        s = last[t]  # still at the same spot: keep one copy
+                    last[t] = s
                     shots.append((now, t, *s))
             cost += time.perf_counter() - begin - now
             time.sleep(max(0.0, 1 / hz - (time.perf_counter() - begin - now)))
     finally:
         winmm.timeEndPeriod(1)
+        watch.__exit__()
     took = time.perf_counter() - begin
     if not shots:
         raise Fail("The game stopped before anything was recorded.")
     walk = frames32 if p.wow else frames
-    samples = defaultdict(list)
+    samples, done = defaultdict(list), {}
     for now, t, regs, stack in shots:
         try:
-            samples[t].append((now, walk(regs, stack, p.module_at)))
+            if done.get(t, (None,))[0] is not stack:
+                done[t] = stack, walk(regs, stack, p.module_at)
+            samples[t].append((now, done[t][1]))
         except (OSError, struct.error, IndexError):
             continue
     threads = [{"id": t, "name": p.name(handles[t]), "cpu": min(1.0, (p.cpu(handles[t]) - before[t]) / took), "samples": samples[t]}
                for t in chosen if samples[t]]
     out = analyse(threads, p.module_at)
+    out["costs"], out["tree"] = costs(threads, p.module_at)
+    out["load"] = watch.summary()
     out.update(exe=exe, bits=32 if p.wow else 64, seconds=round(took, 1), overhead=round(cost / took, 2))
     _attach_code(out, p)
     for h in handles.values():
@@ -477,6 +524,67 @@ def analyse(threads: list[dict], module_at) -> dict:
     return out
 
 
+def costs(threads: list[dict], module_at) -> tuple[list, list]:
+    """Everything the game does, by price. The list: each function's own time, all recorded threads together, as a share of the
+    recorded time (1.0 = one CPU core all the time). The tree: who calls whom on the busiest thread, with what it all costs."""
+    own: Counter = Counter()
+    names: dict = {}
+
+    def label(a, inner):
+        a -= 0 if inner else 1
+        if a not in names:
+            m = module_at(a)
+            names[a] = (m.label(a - m.base) if m and not m.system else m.name if m else "?")
+        return names[a]
+    asleep: dict = {}
+
+    def waits(a):
+        if a not in asleep:
+            m = module_at(a)
+            asleep[a] = bool(m and WAIT.match(m.label(a - m.base).split("!")[-1]))
+        return asleep[a]
+    for t in threads:
+        n = len(t["samples"])
+        for _, stack in t["samples"]:
+            if stack and not waits(stack[0]):
+                own[label(stack[0], True)] += 1 / n
+    root: dict = {}
+    main = max(threads, key=lambda t: t["cpu"], default={"samples": []})
+    n = len(main["samples"]) or 1
+    for _, stack in main["samples"]:
+        x, last = root, None
+        for j, a in reversed(list(enumerate(stack))):
+            name = label(a, not j)
+            if name == last:  # recursion and chains inside one system DLL
+                continue
+            node = x.setdefault(name, [0, {}])
+            node[0] += 1
+            x, last = node[1], name
+    out: list = []
+
+    def walk(x, depth):
+        for name, (c, below) in sorted(x.items(), key=lambda kv: -kv[1][0]):
+            if c / n >= 0.01 and depth < 40:
+                out.append([depth, round(c / n, 4), name])
+                walk(below, depth + 1)
+    walk(root, 0)
+    return [[k, round(v, 4)] for k, v in own.most_common(60)], out
+
+
+def cost_text(r: dict, fps: float | None, lines: int = 70) -> str:
+    """`fps` turns shares into milliseconds per frame, the unit that matters."""
+    ms = 1000 / fps if fps else None
+
+    def price(share):
+        return f"{share * ms:6.2f} ms" if ms else f"{share:6.1%}"
+    L = [f"Most expensive functions, their own time, all recorded threads together{f' (a frame takes {ms:.1f} ms)' if ms else ', as a share of one core'}:"]
+    L += [f"  {price(v)}  {k}" for k, v in r["costs"][:25]]
+    L += ["", "What the main thread spends its time on, and who asked for it:"]
+    skip = min((d for d, s, _ in r["tree"] if s < 0.9), default=0)  # the start-up frames everything runs under
+    L += [f"  {price(s)}  {'  ' * max(0, d - skip)}{n.split('!')[-1][:100]}" for d, s, n in r["tree"] if d >= skip][:lines]
+    return "\n".join(L)
+
+
 def _stuck(runs: dict, trail: list[tuple[float, list[str], bool]]) -> list[dict]:
     """What was on the stack during a hitch.
 
@@ -521,7 +629,10 @@ def _attach_code(out: dict, p: Process) -> None:
         e = (m.entry(rva) or m._leaf(rva)) if rva is not None else None
         if e and e[1] > e[0]:
             f = out["functions"].setdefault(x, {"hits": {}})
-            f.update(rva=e[0], size=e[1] - e[0], code=m.read(m.base + e[0], min(e[1] - e[0], 6000)).hex())
+            try:
+                f.update(rva=e[0], size=e[1] - e[0], code=m.read(m.base + e[0], min(e[1] - e[0], 6000)).hex())
+            except OSError:
+                continue
 
 
 def describe(r: dict) -> str:
@@ -531,6 +642,8 @@ def describe(r: dict) -> str:
     if r["threads"] and max(t["cpu"] for t in r["threads"]) < 0.02:
         L += ["", "The game is doing nothing. A dialog box, a login or a pause menu? Look at the screen. Its threads wait here:"]
         L += [f"  {t['id']} {t['name']}: {t['waits'][0][0]}" for t in r["threads"] if t["waits"]]
+    if r.get("load"):
+        L += ["", sensors.describe(r["load"])]
     for t in r["threads"]:
         if t["cpu"] < 0.02 and not t["stuck"]:
             continue

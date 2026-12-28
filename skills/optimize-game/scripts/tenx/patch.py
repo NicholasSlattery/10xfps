@@ -29,10 +29,10 @@ def _exports(dll: Path) -> list[str]:
 
 
 def new(scan: dict, name: str, proxy: str | None = None) -> Path:
-    if sys.platform != "win32":
-        raise Fail("Native patches are built on Windows.")
     if scan["anticheat"]:
         raise Fail(f"{scan['name']} uses {', '.join(scan['anticheat'])}. A patch like this gets accounts banned, so this is refused.")
+    if sys.platform != "win32":
+        raise Fail("Native patches are built on Windows.")
     if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", name):
         raise Fail("Use a short lower-case name, such as fur-hitch-fix.")
     if not scan.get("exe"):

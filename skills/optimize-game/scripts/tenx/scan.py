@@ -25,6 +25,7 @@ ENGINES = [
     ("re-engine", ["re_chunk_000.pak"]),
     ("redengine", ["archive/pc/content/*", "content/content0/bundles/*"]),
     ("fromsoft", ["*regulation.bin", "*data0.bhd", "*dvdbnd0.bhd5"]),
+    ("4a", ["content.vfx", "content.vfs0", "*content.upk9", "patch.vfs0"]),
     ("rage", ["*x64a.rpf", "common.rpf"]),
     ("cryengine", ["*crysystem.dll", "*crygame*.dll", "engine/engine.pak"]),
     ("frostbite", ["data/layout.toc", "data/win32/*.cat"]),
@@ -167,7 +168,7 @@ def scan(game: dict) -> dict:
     out["symbols"] = [Path(out["exe"]).stem + ".pdb"] if out["exe"] and Path(out["exe"]).with_suffix(".pdb").is_file() else []
     out["benchmark_files"] = sorted(files.real[f] for f in files if f.endswith((".exe", ".bat"))
                                     and "benchmark" in Path(f).name)[:5]
-    out["cap_settings"] = caps.settings(game["name"], root, files)
+    out["cap_settings"], out["resolution"] = caps.settings(game["name"], root, files)
     out["links"] = {"pcgamingwiki": f"https://www.pcgamingwiki.com/api/appid.php?appid={game['appid']}"
                     if game.get("appid") else "https://www.pcgamingwiki.com/w/index.php?search="
                     + re.sub(r"\W+", "+", game["name"])}
