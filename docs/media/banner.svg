@@ -1,10 +1,14 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 360" role="img" aria-label="10xfps. Delusional goals. Honest numbers. A skill that makes any PC game you own run faster, and proves it.">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 400" role="img" aria-label="claude give me 10 times the fps, make no mistakes. 10xfps: delusional goal, honest numbers, one-command undo.">
 <defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#ff5b2e"/><stop offset="1" stop-color="#ffc52e"/></linearGradient></defs>
-<rect width="1200" height="360" rx="18" fill="#101114"/>
-<path d="M70 252 L100 246 L118 254 L142 200 L156 252 L190 244 L214 256 L232 172 L248 250 L282 248 L300 256 L322 206 L338 250 L372 246 L400 254 L424 184 L440 250 L476 252 L510 276 L560 291 L640 293 L760 292 L880 293 L1000 292 L1130 292" fill="none" stroke="url(#g)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
-<text x="68" y="130" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="104" font-weight="800" fill="#fff" letter-spacing="-4">10x<tspan fill="#ff7a2e">fps</tspan></text>
-<text x="470" y="92" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="38" font-weight="700" fill="#fff">Delusional goals. Honest numbers.</text>
-<text x="470" y="132" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="24" fill="#a9adb8">Say “optimize &lt;any game you own&gt;”. Get proof, and an undo.</text>
-<text x="70" y="332" font-family="Consolas,Menlo,monospace" font-size="18" fill="#7d818c">frame time, before</text>
-<text x="1130" y="332" text-anchor="end" font-family="Consolas,Menlo,monospace" font-size="18" fill="#7d818c">after</text>
+<rect width="1200" height="400" rx="18" fill="#101114"/>
+<g font-family="Consolas,Menlo,DejaVu Sans Mono,monospace" font-size="52" fill="#fff">
+<text x="60" y="92" fill="#ff7a2e">&gt;</text>
+<text x="112" y="92">claude give me 10 times the fps,</text>
+<text x="112" y="158">make no mistakes</text>
+</g>
+<rect x="590" y="116" width="26" height="50" fill="#ff7a2e"/>
+<path d="M62 288 L92 282 L110 290 L134 236 L148 288 L182 280 L206 292 L224 208 L240 286 L274 284 L292 292 L314 242 L330 286 L364 282 L392 290 L416 220 L432 286 L468 288 L502 306 L552 316 L640 317 L760 316 L880 317 L1000 316 L1138 316" fill="none" stroke="url(#g)" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="62" y="366" font-family="Consolas,Menlo,DejaVu Sans Mono,monospace" font-size="20" fill="#8b90a0">frame time (artist's impression)</text>
+<text x="1138" y="246" text-anchor="end" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="64" font-weight="800" fill="#fff" letter-spacing="-2">10x<tspan fill="#ff7a2e">fps</tspan></text>
+<text x="1138" y="366" text-anchor="end" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="24" fill="#b4b8c4">Delusional goal. Honest numbers. One-command undo.</text>
 </svg>

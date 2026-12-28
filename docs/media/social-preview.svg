@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="claude give me 10 times the fps, make no mistakes. 10xfps: delusional goal, honest numbers, one-command undo.">
+<defs><linearGradient id="g" x1="0" x2="1"><stop offset="0" stop-color="#ff5b2e"/><stop offset="1" stop-color="#ffc52e"/></linearGradient></defs>
+<rect width="1280" height="640" fill="#101114"/>
+<g font-family="Consolas,Menlo,DejaVu Sans Mono,monospace" font-size="70" fill="#fff">
+<text x="80" y="150" fill="#ff7a2e">&gt;</text>
+<text x="150" y="150">claude give me</text>
+<text x="150" y="238">10 times the fps,</text>
+<text x="150" y="326">make no mistakes</text>
+</g>
+<rect x="780" y="268" width="34" height="68" fill="#ff7a2e"/>
+<path d="M82 478 L112 472 L130 480 L154 426 L168 478 L202 470 L226 482 L244 398 L260 476 L294 474 L312 482 L334 432 L350 476 L384 472 L412 480 L436 410 L452 476 L488 478 L522 496 L572 506 L700 507 L860 506 L1020 507 L1198 506" fill="none" stroke="url(#g)" stroke-width="6" stroke-linejoin="round" stroke-linecap="round"/>
+<text x="80" y="584" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="56" font-weight="800" fill="#fff" letter-spacing="-2">10x<tspan fill="#ff7a2e">fps</tspan></text>
+<text x="1198" y="580" text-anchor="end" font-family="Segoe UI,Helvetica,Arial,sans-serif" font-size="30" fill="#b4b8c4">Delusional goal. Honest numbers. One-command undo.</text>
+</svg>

@@ -1,34 +1,49 @@
-<p align="center"><img src="docs/media/banner.svg" alt="10xfps: delusional goals, honest numbers. Say optimize any game you own; get proof, and an undo." width="100%"></p>
+<p align="center"><img src="docs/media/banner.svg" alt="claude give me 10 times the fps, make no mistakes" width="100%"></p>
 
-<p align="center"><b>A skill for Claude Code, Codex, ChatGPT and any other agent that makes the PC games you own run faster.</b><br>
-It works out why your game is slow, applies the fixes people already found, measures if they helped, and remembers the answer.</p>
+**You will probably not get 10 times the fps.** You will get an agent that tries anyway, measures every attempt, and tells you the real number.
+Lower settings do not count as a win. One command undoes what it changed.
 
-<p align="center">
+10xfps is a skill for Claude Code, Codex and other coding agents, for the PC games you own. It was mostly built with AI, which is why it has to prove
+every win.
+
+<p>
 <a href="../../actions/workflows/test.yml"><img alt="tests" src="../../actions/workflows/test.yml/badge.svg"></a>
 <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-ff7a2e">
 <img alt="Python 3.10+, no dependencies" src="https://img.shields.io/badge/python-3.10%2B%20%C2%B7%20no%20dependencies-ff7a2e">
 </p>
 
-```
-> optimize Metro: Last Light
-```
+<!-- DEMO VIDEO goes here, once there is real footage and a proven number. Replace this whole comment with:
 
-## Some games are 10x too slow, and somebody already fixed them
+https://github.com/user-attachments/assets/[____]
+
+**[____game]: [____] to [____] fps.** [____scene], [____PC], [____settings], 3 runs a side, same picture. [How it was measured]([____link to the note]).
+
+Never fill a blank with a guess, a target or someone else's result. -->
+
+## It has happened before
 
 | Game | Before | After | What did it |
 |---|---|---|---|
-| Metro: Last Light, heavy PhysX | 16 fps | **245 fps** | [UnhobbleX](https://github.com/villevu/UnhobbleX): PhysX on all cores, not one |
-| Metro 2033, heavy PhysX | 15 fps | **133 fps** | UnhobbleX |
-| Borderlands 2, heavy PhysX | 37 fps | **111 fps** | UnhobbleX+ |
-| Oblivion Remastered, 1% low | 18 fps | **46 fps** | [OblivionPerfFix](https://github.com/LTSharpe/OblivionRemasteredPerformanceFix): one DLL |
+| Metro: Last Light, heavy PhysX * | 16 fps | **245 fps** | [UnhobbleX](https://github.com/villevu/UnhobbleX): PhysX on all processor cores, not one |
+| Metro 2033, heavy PhysX * | 15 fps | **133 fps** | UnhobbleX |
+| Borderlands 2, heavy PhysX * | 37 fps | **73 fps** | UnhobbleX |
+| Oblivion Remastered, 1% low | 18 fps | **46 fps** | [OblivionPerfFix](https://github.com/LTSharpe/OblivionRemasteredPerformanceFix): one DLL, same settings |
 | GTA IV on an Arc A750 | 57 fps | **123 fps** | [DXVK](https://github.com/doitsujin/dxvk): Direct3D 9 on Vulkan |
 
-<sub>Measured by those projects' developers, and for GTA IV by one YouTube creator, in demanding scenes on their own PCs. They are not
-results of this skill, and yours will differ. That is why it measures.</sub>
+<sub>**None of these are our results.** They were measured by those projects' developers, and for GTA IV by one YouTube creator, in demanding scenes on their own
+PCs. Yours will differ. That is why this skill measures. **Our own first proven result is small:**
+Metro Exodus Enhanced Edition, +15 to 17%, three runs a side at three places, same settings, after a session of over three hours. It was measured in the test setup; nobody has played with it
+installed yet ([the note](skills/optimize-game/knowledge/games/metro-exodus-enhanced-edition.md)).<br>
+* The "before" is PhysX running on the processor, as on AMD and Intel cards. An RTX 3090 running PhysX itself already got 228 fps in that Metro: Last Light scene.</sub>
 
-These fixes sit in forum threads, release pages and videos. You have to know they exist, know they fit your version, and
-avoid the fake ones. **10xfps is the memory for all of that**, plus an agent that installs them, checks them, and goes looking when
-there is nothing yet.
+Two of those three projects were made with coding agents, and say so: UnhobbleX, and OblivionPerfFix, which Claude built while a person set the
+rules and played every build. The speed was in the games all along.
+
+These fixes sit in forum threads, release pages and videos. You have to know they exist, know they fit your version, and avoid the fake ones.
+10xfps finds the ones that fit, installs them, checks them, and goes looking when there is nothing yet.
+
+**Why bother?** In December 2026, new graphics cards at Newegg [cost far more than at launch](https://techfuelhq.com/data/gpu-msrp-museum/index.html). You may already
+pay for Claude or ChatGPT. Let that work on the game first.
 
 ## Install
 
@@ -52,60 +67,21 @@ Then just talk:
 
 ## What happens when you say "optimize"
 
-1. **Scan.** Engine, graphics API, 32 or 64 bit, upscaler and PhysX versions, anti-cheat, leftover mods. Without starting the game.
-2. **Recall.** Everything known about this game, this engine and these DLLs, best first.
-3. **Aim absurdly high.** "Optimize my game" becomes a brief like this one:
-   > *Make it 10x faster. The target is deliberately absurd. Do not negotiate it down. Work as if a 10x win is hidden in
-   > this game and nobody has told you where.*
-4. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
-   complained about. Is it the CPU, the GPU, or a cap?
-   Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
-5. **Go into the code.** Known fixes first. Then it prices every step of a frame, on the processor and on the graphics card, names the
-   function behind each stutter that comes back at the same moment, and writes patches for them. **The game stays open while it does that**:
-   it changes the code inside the running game, flips it on and off, and knows in 5 to 20 seconds if an idea is worth anything.
-   Lower settings are offered last, and never counted as the win.
-6. **Not stop at "good enough".** The agent does not decide when it is done. `fps quit-check` does: it stays closed until the target is reached, or
-   the five most expensive steps were each cured or measurably cannot be, or you say stop.
-7. **Shrink.** Keep the smallest set of changes that holds the win.
-8. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
-   and checks that nothing got slower.
-9. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
+1. **It looks**, without starting the game: engine, graphics API, anti-cheat, leftover mods, and every known fix that matches.
+2. **It sets a target nobody sane would set.** Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a
+   ridiculous number and a benchmark, and it keeps going.
+3. **It measures the scene you complained about.** Is it the processor, the graphics card, or a frame cap?
+4. **It goes into the code.** Known fixes first. Then it looks for the one thing that is broken, like a physics library that uses a single core. And it prices every step of a frame in milliseconds and writes patches for the expensive ones. The game
+   stays open meanwhile: a patch is flipped on and off inside it, and 5 to 20 seconds later it knows if the idea is worth anything.
+5. **It is not allowed to stop early, or to play it safe.** A command decides when it is done, not the agent. It asks for real replacements of the most expensive
+   steps, not only trims. Or you say stop.
+6. **It keeps the smallest set of changes that holds the win**, and writes down what worked and what did nothing.
 
-### Why the delusional part
-Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a ridiculous number and a
-benchmark, and it keeps going. (And a command that says "not yet" when it wants to stop.) The method comes from Theo's videos
-[Your prompts should feel delusional](https://youtu.be/DkNUoPbqdQ4) and [/swarm is amazing (kinda)](https://youtu.be/XR8DKGE-fMM):
-two models gave up at 8% and 30% faster, and a third, told to start over if it wanted, got past 80%.
+**What counts as a win:** a warm-up lap, three runs on each side, and **every** run after the change beating **every** run before it. Generated frames
+never count. Lower settings are offered last, and listed separately. "Looks the same" is checked by comparing screenshots, and when it cannot
+tell, it says so.
 
-### Why the honest part
-Because FPS advice is full of placebo. Popular Unreal "stutter fix" files reportedly
-[did nothing when Digital Foundry tested them](https://en.gamegpu.com/news/igry/mod-dlya-uskoreniya-igr-na-ue5-okazalsya-bespoleznym-digital-foundry-razoblachila-ini-nastrojki-p40l0x):
-the second run was smoother because the shaders were already compiled. So here a win needs a warm-up lap, three runs on each side, and
-**every** run after the change beating **every** run before it. Generated frames do not count.
-
-"Looks the same" gets the same treatment. `fps look` compares screenshots with [Butteraugli](https://github.com/libjxl/libjxl),
-which scores what a person can see. Moving the camera by one pixel scores worse than rendering at half resolution, so it first
-measures how much two *unchanged* screenshots differ, and says "cannot tell" when that drowns the answer.
-
-## A real scan
-
-```
-$ fps scan "lego batman"
-LEGO® Batman™: The Videogame  (4.5 GB, steam 21000)
-  engine      tt-games
-  bits        32
-  graphics    d3d9
-  anti-cheat  none found in the files (ask if it is played online)
-  ! 32-bit and not large-address-aware: limited to 2 GB of memory, a classic cause of
-    stutter and crashes with mods or high-resolution textures.
-
-Known fixes that match
-  dxvk: DXVK: run Direct3D 8-11 games on Vulkan
-      win varies on cpu/stutter | risk medium | contested | picture same | matched api:d3d9
-  right-gpu: Make the game use the fast GPU
-      win varies on gpu | risk low | untested | picture same | matched gpu:nvidia+gpu:intel
-  ...
-```
+More: [how it works, step by step](docs/how-it-works.md) · [all commands](docs/commands.md)
 
 ## It will not wreck your PC or your account
 
@@ -140,54 +116,45 @@ GitHub opens the pull request. `fps kb sync` brings everyone's notes to your PC.
 A weekly job (`fps radar`) checks for new releases of known fixes and looks for new ones, and posts what it finds as an issue, so the next UnhobbleX gets noticed within days.
 
 ### Most wanted
-- `measured` notes for any game. There are **none** yet; yours can be the first.
+- `measured` notes for any game. There is **one** so far.
 - UnhobbleX against [Shatter](https://github.com/Arecsu/shatter) in Mirror's Edge
 - DXVK against native Direct3D 9 on NVIDIA and AMD under Windows
 - Myths, with numbers
 
-## The command line
-
-Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py <command>`
-
-| | |
-|---|---|
-| `games` `scan` `hw` | what is installed, what it is made of, what your PC is doing wrong |
-| `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
-| `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books |
-| `lab new / try / look / prove / keep / off` | ideas inside the running game: flip a patch, a value, a shader or a whole graphics step on and off, and see what it gives |
-| `price` `tried` | what every step of a frame costs in milliseconds, and what was tried on it |
-| `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
-| `launch` `stop` | start the game through its own store, so that it is signed in; ask it to close politely |
-| `live` `code` `shader` `gpu` | find a setting in memory, read a function or a shader, build your own version of it |
-| `crash` `shots` | what crashed, where, and was it our patch; pictures of the running game |
-| `profile` | which functions in the running game eat the time, which one is stuck during a hitch, and its hot instructions |
-| `watch` | load, clocks, watts and heat of CPU and graphics card while you play, what holds them back and what sits unused |
-| `mods` | bug fixes and mods others already made for this game, judged; cheats and cracks left out |
-| `patch new / build` | the skeleton of an engine patch: a DLL the game loads by itself, with byte checks, an ini and a log |
-| `look` | does it still look the same? Butteraugli on screenshots, with a heatmap |
-| `apply` `snapshot` `manual` `changes` `undo` | change things and take them back |
-| `compact` | how much smaller the game could be on disk; `--apply` does it, `undo` reverts it |
-| `storage` `clean` `uninstall` | how much disk it uses; free it now; remove everything |
-| `vet` `get` | check a repo; download one release file with its checksum verified |
-| `radar` | newer versions, and fixes nobody has written up |
-| `kb search / show / new / check / share / sync` | the memory |
-
-With the lab in the game, nothing needs special rights. Without it, live capture needs a one-time Windows permission; `bench setup` explains it. Building patches
-needs Microsoft's free C compiler; your agent asks before it installs that.
-
 ## FAQ
 
 **Will I really get 10x?** Usually not. The big numbers come from games with one broken bottleneck. In a modern game limited by the
-graphics card, expect smaller wins and fewer hitches. You get the real number either way.
+graphics card, expect smaller wins and fewer hitches. You get the real number either way, also when it is zero.
 
-**What does it send anywhere?** It talks to GitHub to vet, download and sync, and asks PCGamingWiki about the game by name or Steam number. Notes leave your PC only when you click the share link, and
+**Isn't it just lowering settings?** No. Those stay locked until the real work is done or you ask for them, and they never count as the win.
+
+**Will I get banned?** It is meant for single-player. If it finds anti-cheat, the tool refuses to put code into the game. It can miss one, so tell your
+agent if you play online. Nobody can promise zero risk in an online game.
+
+**Is this AI slop?** The skill was mostly built with AI, and AI writes the patches. So do not take its word for anything: judge the measurements, read the
+code, undo what you do not like.
+
+**What does it cost?** The skill is free. The agent uses your plan's normal allowance, and a long session can use up a lot of it. If your plan can
+buy extra credits, check that setting first.
+
+**Can I leave it alone?** Partly. You load the save and stand in the slow spot. After that it can test ideas without restarting the game. It stops when the
+game asks something, crashes, or is no longer in front.
+
+**What does it send anywhere?** It talks to GitHub to vet, download and sync, and asks PCGamingWiki about the game by name or Steam number. Your agent itself
+sends what it reads to its own provider, as always. Notes leave your PC only when you click the share link, and
 `kb check` stops user names, folders, emails and Steam IDs first.
 
-**Is it related to the tools it installs?** No. All credit goes to their authors. Star them too.
+**Is it related to the tools it installs, or to Anthropic or OpenAI?** No. All credit goes to the tools' authors. Star them too.
 
 ## Contributing
 
-Notes beat code: see [CONTRIBUTING.md](CONTRIBUTING.md). The shape of this project was inspired by
-[universal-modder](https://github.com/rehan-remade/universal-modder), which does for modding what this does for speed.
+Notes beat code: see [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Credits
+
+- [REA: Reverse Engineer Anything](https://github.com/morluto/rea) inspired this. It showed how far a coding agent can get into software without its source.
+- [universal-modder](https://github.com/rehan-remade/universal-modder) gave it its shape. It does for modding what this does for speed.
+- The delusional goals come from Theo's videos [Your prompts should feel delusional](https://youtu.be/DkNUoPbqdQ4) and
+  [/swarm is amazing (kinda)](https://youtu.be/XR8DKGE-fMM).
 
 MIT license.
