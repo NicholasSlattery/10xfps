@@ -81,17 +81,28 @@ Test yours against the original method on thousands of random inputs *before* it
 | `--mem 0x164f280:f=25,12.5` | writes a value per side, puts it back if the game overwrites it, restores it afterwards | 5 to 20 s |
 | `--code 0x1234=C3` | makes a function return at once. Only for functions that give nothing back | 5 to 20 s |
 | `--skip 4096x4096` / `--skip <shader hash>` / `--skip rays` | leaves those graphics steps out (Direct3D 12) | 5 to 20 s |
-| `--shader <hash>` | runs your version of a shader on side B (Direct3D 12) | 5 to 20 s |
-| `fps lab look ...` | photographs the same spot off and on, Butteraugli compares | 6 s |
-| `fps lab prove ...` | 3 runs a side, in turns, every frame recorded | 6 x 30 s |
+| `--shader <hash>` | runs your version of a shader on side B (Direct3D 12). Several with commas, or `all` | 5 to 20 s |
+| `fps lab look ...` | photographs the same spot off, on, on, off; each picture is the average of 16, so moving leaves do not count; Butteraugli compares | 10 s |
+| `fps lab prove ...` | 3 runs a side, in turns, every frame recorded, at the saved spot | 6 x 30 s |
+| `fps lab tour` | writes along while the user rides or walks: the slowest parts of the way, with pictures and what was dear there | 60 s |
+| `fps lab prove --everything` | everything you hold, and all changed shaders, against the untouched game | 6 x 30 s |
 | `fps lab set key=1` | holds it, so that somebody can play with it. `--reset` lets go | at once |
 | `fps lab set 0x164cf30:f=0.001` | holds a value in memory during every test, on both sides | at once |
 | `fps lab add ...`, `fps lab run` | a queue: the most promising idea first, risky ones last; a crash costs one idea, the rest goes on after the restart | about 10 s per idea |
-| `fps lab spot "<save, place, view>"` | keeps the place, a picture and its fps. After a restart, `fps lab spot` shows both pictures | at once |
+| `fps lab spot "<save, place, view>"` | keeps the place, a picture and its fps. After a restart, `fps lab spot` compares both pictures and says if this is the place. `prove` checks it by itself | at once |
 | `fps lab ceiling` | the 8 dearest graphics steps left out together. A wall for those steps only, never a reason to stop | 12 s |
 
 Both sides see the same place at the same temperature, which two starts of a game never do. The user must stand still, or play a
 part that repeats. Results carry the build's number: an old build can never pass for a new one.
+
+**Three traps the lab watches for you**, because each once cost hours:
+- *The unchanged side is suddenly slower than an hour ago.* In a real session it fell from 101 to 38 fps, and ideas were judged on that for a while. The lab remembers what "off" gave here and says
+  `NOT COMPARABLE` when it is 20% away. Look at the charger, a recording, the time of day, what is still held (`fps lab status`).
+- *Code that was pasted in and never called.* The build lists functions nothing leads to from `install()`, and refuses to flip a key that only they ask for.
+- *Two of your own hooks on one place.* The log says "another hook of ours sits there", not "the game was updated". Join them in one function.
+
+**The game behind other windows.** The lab's loader keeps it drawing at full speed when the user clicks away, without the mouse being caught. `fps lab new --let-it-pause` leaves that out, for a game
+that does not like it. A test still needs a PC that is otherwise quiet.
 
 **A world that stands still shows small gains.** Clouds, animals and the sun move the frame rate more than most cures do. Find the game's clock, its time scale or its pause
 (`fps live --names "*time*scale*"`, `--settings`, `--find 1`), then hold it nearly still with `fps lab set 0x...:f=0.001`, or detour it in `patch.c` with a key of its own. Not 0: many
@@ -145,6 +156,10 @@ Go through the kinds of cure in SKILL.md, and take a *different kind* when one f
 | allocations, locks | `replace` the allocator | `no-wait`: a lock per thread |
 | streaming, shader compilation | `move` to loading time | `cache` on disk |
 
+### Large patches
+Put each part into its own file, `parts/<name>.c` next to `patch.c`, with its own `static void install_<name>(void)`. It is built in by itself. Two helpers can then work at the same time, and a part
+that does not build is taken out by moving one file.
+
 ### Tools inside patch.c (`tenx.h`)
 - `on("key")`, `amount("key")`: ask them **inside** your function, every time. Then the lab can flip them. Never wrap the installation in `if (on(...))`.
 - `detour("key", address, "expected bytes", n, mine, &real)`: replaces a function. `fps code "<game>" 0x1234` prints this line ready to use.
@@ -170,7 +185,7 @@ Go through the kinds of cure in SKILL.md, and take a *different kind* when one f
 out, start once, and only then guess. Do not try a second new idea on top of a crash.
 
 ## 3. The patch that stays
-`fps lab keep "<game>" --name <fix> key=1` builds `patch.c` as a DLL of its own; `fps lab off`; `fps apply` installs it with an undo. For games where the lab cannot
+`fps lab keep "<game>" --name <fix>` builds `patch.c` as a DLL of its own, with the keys you hold now and the changed shaders you name with `--shader`; `fps lab off`; `fps apply` installs it with an undo. For games where the lab cannot
 go: `fps patch new` and `fps patch build` make the same thing by hand.
 - **Native:** the DLL stands in for one the game already loads (`version.dll`, `dinput8.dll`, `winmm.dll`; the scan shows its imports).
 - **Unity Mono:** BepInEx + Harmony. **Unity IL2CPP:** BepInEx 6. **.NET/XNA:** Harmony or MonoMod.
@@ -181,7 +196,16 @@ Every patch must:
 3. write one log line saying whether it is active, and its build;
 4. leave the game's files untouched, so deleting the DLL removes it.
 
-After installing it, one look: does the log say *active*, with the right build, and is the frame rate the one `lab prove` found?
+After installing it, one look: does the log say *active*, with the right build, and is the frame rate the one `lab prove` found? After 20 seconds in a level the log also lists `used so far` and
+`on but not used yet`. Active and never used is the quiet way to ship nothing.
+
+**The antivirus takes the DLL away?** New, unsigned, named like a file of Windows: it guesses. Stop and tell the user. The maker of the antivirus takes reports of false alarms. Never ask for an
+exception, never change the code to look different to it.
+
+### For everybody with this game
+A patch that was proven can be put into `templates/ready/<name>.c`, and `fps install "<game>"` then builds it on anyone's PC. Its head says which exe and version it is for, which keys were proven
+(`best:`), what was measured where (`proof:`) and the lines of its ini. Other versions are refused. Changed shaders contain the game's own code, so they are never shipped: write a recipe
+(`scripts/tenx/recipes/`) that makes them from the user's own copy of the game, with only your own lines in it. `metro-exodus.c` and `metro_light.py` are the example.
 
 ## 4. Prove it is right, not just fast
 - Run the original and your version side by side on the same input and compare the results. Then break your version on

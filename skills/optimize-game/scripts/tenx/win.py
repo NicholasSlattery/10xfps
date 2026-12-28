@@ -122,7 +122,8 @@ class Watchdog(threading.Thread):
     def __init__(self, exe: str, focus: bool = True):
         super().__init__(daemon=True)
         self.exe, self.focus, self.problem, self.notes = exe.lower(), focus, "", []
-        self.over, self.away = threading.Event(), 0
+        self.over, self.away, self.hung = threading.Event(), 0, 0
+        self.patience = 5 if focus else 60  # looks in a row. A game that is still loading often answers nobody for half a minute
         self.tabs = {(w["h"], w["title"]) for w in self._browsers()}
         self.old = set(processes())
 
@@ -164,7 +165,8 @@ class Watchdog(threading.Thread):
             front = _pid(u, u.GetForegroundWindow())
             self.away = self.away + 1 if self.focus and front not in mine else 0
             h = main_window(self.exe)
-            if h and u.IsHungAppWindow(h):
+            self.hung = self.hung + 1 if h and u.IsHungAppWindow(h) else 0
+            if self.hung >= self.patience:
                 self.problem = "The game's window does not answer any more (Windows would write 'not responding')."
             elif self.away >= 4:
                 self.problem = (f"The game is not in front any more, {every.get(front, 'another program')} is. Many games stop or slow down in the background, so "
@@ -270,6 +272,63 @@ def shots(exe: str, folder: Path, name: str, count: int = 1, every: float = 0.5)
         out.append(folder / f"{name}-{i + 1}.png")
         png(out[-1], w, h, raw)
     return out
+
+
+def average(exe: str, count: int = 16, every: float = 0.06) -> tuple[int, int, bytes]:
+    """Many pictures in one (16 becomes a power of two): film grain, noise and small movements fade, a real difference stays."""
+    count, piles, size, mask = 1 << (count.bit_length() - 1), [], None, 0
+    for i in range(count):
+        began = time.time()
+        w, h, raw = grab(exe)
+        if size not in (None, (w, h)):
+            raise Fail("The game's window changed its size while the pictures were taken.")
+        if size is None:
+            size, mask = (w, h), int.from_bytes(b"\xfe" * len(raw), "little")
+        new, level = int.from_bytes(raw, "little"), 0
+        while piles and piles[-1][0] == level:  # two piles of the same height become one
+            other = piles.pop()[1]
+            new, level = (new & other) + (((new ^ other) & mask) >> 1), level + 1
+        piles.append((level, new))
+        if i + 1 < count:
+            time.sleep(max(0.0, every - (time.time() - began)))
+    return *size, piles[0][1].to_bytes(size[0] * size[1] * 4, "little")
+
+
+def grid(w: int, h: int, raw: bytes, across: int = 48, down: int = 27) -> list[int]:
+    """How bright each part of the picture is: enough to say whether two pictures show the same place."""
+    out = []
+    for y in range(down):
+        for x in range(across):
+            t = n = 0
+            for dy in range(1, 8, 2):
+                row = (y * 8 + dy) * h // (down * 8) * w
+                for dx in range(1, 8, 2):
+                    t += raw[(row + (x * 8 + dx) * w // (across * 8)) * 4 + 1]
+                    n += 1
+            out.append(t // n)
+    return out
+
+
+def alike(a: list[int], b: list[int], across: int = 48) -> float:
+    """1 = the same view, around 0 = another one. The mean of every row is taken out first: bright sky above dark ground says nothing about the place."""
+    def flat(g):
+        rows = [g[i:i + across] for i in range(0, len(g), across)]
+        return [v - sum(r) / len(r) for r in rows for v in r]
+    x, y = flat(a), flat(b)
+    size = (sum(v * v for v in x) * sum(v * v for v in y)) ** 0.5
+    return sum(p * q for p, q in zip(x, y)) / size if size else float(not any(x) and not any(y))
+
+
+def in_front(exe: str) -> bool:
+    u = _user()
+    return _pid(u, u.GetForegroundWindow()) in pids(exe)
+
+
+def on_battery() -> bool:
+    if sys.platform != "win32":
+        return False
+    b = (C.c_ubyte * 12)()
+    return bool(C.WinDLL("kernel32").GetSystemPowerStatus(b)) and b[0] == 0
 
 
 def is_running(exe: str) -> bool:

@@ -31,13 +31,41 @@ Never fill a blank with a guess, a target or someone else's result. -->
 | GTA IV on an Arc A750 | 57 fps | **123 fps** | [DXVK](https://github.com/doitsujin/dxvk): Direct3D 9 on Vulkan |
 
 <sub>**None of these are our results.** They were measured by those projects' developers, and for GTA IV by one YouTube creator, in demanding scenes on their own
-PCs. Yours will differ. That is why this skill measures. **Our own first proven result is small:**
-Metro Exodus Enhanced Edition, +15 to 17%, three runs a side at three places, same settings, after a session of over three hours. It was measured in the test setup; nobody has played with it
-installed yet ([the note](skills/optimize-game/knowledge/games/metro-exodus-enhanced-edition.md)).<br>
+PCs. Yours will differ. That is why this skill measures.<br>
 * The "before" is PhysX running on the processor, as on AMD and Intel cards. An RTX 3090 running PhysX itself already got 228 fps in that Metro: Last Light scene.</sub>
 
-Two of those three projects were made with coding agents, and say so: UnhobbleX, and OblivionPerfFix, which Claude built while a person set the
-rules and played every build. The speed was in the games all along.
+### Our own first result, and you can have it
+
+| Metro Exodus Enhanced Edition | Before | After | |
+|---|---|---|---|
+| **Same picture** | 82.8 fps | **101.7 fps** | **+23%**, 1% low 60 to 71 |
+| A trade: thin reeds disappear | 82.6 fps | 111.4 fps | +35%, 1% low 62 to 76 |
+
+<sub>RTX 4060 laptop, 2560x1440, three runs a side in our test setup, standing still at one spot by the lake in the Valley. Same settings on both sides: Ultra, DLSS 310.1 on Balanced, tessellation and HairWorks off. Not 10x.
+The first four of its six changes were measured at three spots: +15 to +17%. Nobody has played a whole evening with it yet: light may trail behind a moving torch or an opened door.
+[Everything we tried, also what failed](skills/optimize-game/knowledge/games/metro-exodus-enhanced-edition.md).</sub>
+
+You do not have to repeat the work. [Install the skill](#install), then tell your agent:
+
+> install the finished Metro Exodus patch
+
+Or without an agent, with the game closed:
+
+```
+git clone https://github.com/NicholasSlattery/10xfps
+python 10xfps/skills/optimize-game/scripts/fps.py install "Metro Exodus Enhanced Edition"
+```
+
+- **It takes two rounds.** Run it, start the game and load a level, quit, run it again. The second round builds the light part from your own game's shaders, because we do not ship game code.
+- **It needs** Python 3.10+, Windows, [Microsoft's free C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (several GB), and the Epic version of the game as it was in December 2026. Any other version is refused, and
+  nothing is changed.
+- **Your antivirus may block it.** The file is new and unsigned, and Windows Defender flagged some of our own test builds. Then it stops and says so. Do not switch your antivirus off for it.
+- `fps undo --all` takes it out again.
+
+### The speed was there all along
+
+Two of the three projects in the first table were made with coding agents, and say so: UnhobbleX, and OblivionPerfFix, which Claude built while a person set the
+rules and played every build.
 
 These fixes sit in forum threads, release pages and videos. You have to know they exist, know they fit your version, and avoid the fake ones.
 10xfps finds the ones that fit, installs them, checks them, and goes looking when there is nothing yet.
@@ -94,7 +122,7 @@ More: [how it works, step by step](docs/how-it-works.md) · [all commands](docs/
 - **Anti-cheat is a wall.** If one is found, everything that loads code into the game or reads its memory is blocked, the lab included, even a renamed DLL. Settings and driver options only.
 - **Downloads are vetted.** Searching for FPS fixes is how people get malware. `fps vet` checks whether a repo's stars, watchers,
   downloads, age and source code add up. In one live search, it hid 12 of the 18 new "performance fix" repos it found.
-- **No security for frames.** It never turns off antivirus, memory integrity or driver signing. No registry "debloat".
+- **No security for frames.** It never turns off antivirus, memory integrity or driver signing, and it never works around them. No registry "debloat".
 
 What it cannot take back: files over 64 MB, or data files, that another tool's installer overwrites (it names them, and your game launcher's
 "verify files" restores them), and anything such an installer does outside the game's folder.
@@ -117,6 +145,7 @@ A weekly job (`fps radar`) checks for new releases of known fixes and looks for 
 
 ### Most wanted
 - `measured` notes for any game. There is **one** so far.
+- The Metro patch on other graphics cards, on the Steam version, and after an evening of real play
 - UnhobbleX against [Shatter](https://github.com/Arecsu/shatter) in Mirror's Edge
 - DXVK against native Direct3D 9 on NVIDIA and AMD under Windows
 - Myths, with numbers

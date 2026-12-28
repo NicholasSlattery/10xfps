@@ -1,5 +1,5 @@
 /* A tiny Direct3D 12 "game" with one cheap and one expensive compute step, a clear and a copy: the test for templates/gpu-timer.c.
- * gpu.exe [warp|hw] [frames, 0 = until it is closed]   Looks its functions up the way engines do. */
+ * gpu.exe [warp|hw] [frames, 0 = until it is closed] [seconds of silence, then a second swap chain, as after a question at the start]   Looks its functions up the way engines do. */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
@@ -60,6 +60,11 @@ int main(int argc, char **argv) {
     HWND w = CreateWindowA("STATIC", "gpu toy", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, NULL, NULL, NULL, NULL);
     DXGI_SWAP_CHAIN_DESC1 sd = {320, 200, DXGI_FORMAT_R8G8B8A8_UNORM, 0, {1, 0}, DXGI_USAGE_RENDER_TARGET_OUTPUT, 2, 0, DXGI_SWAP_EFFECT_FLIP_DISCARD, 0, DXGI_SWAP_CHAIN_FLAG_ALLOW_TEARING};
     OK(IDXGIFactory4_CreateSwapChainForHwnd(f, (IUnknown *)q, w, &sd, NULL, NULL, &sc));
+    if (argc > 3) {
+        Sleep(atoi(argv[3]) * 1000);
+        w = CreateWindowA("STATIC", "gpu toy 2", WS_OVERLAPPEDWINDOW, 0, 0, 320, 200, NULL, NULL, NULL, NULL);
+        OK(IDXGIFactory4_CreateSwapChainForHwnd(f, (IUnknown *)q, w, &sd, NULL, NULL, &sc));
+    }
     OK(ID3D12Device_CreateCommandList(d, 0, qd.Type, a, NULL, &IID_ID3D12GraphicsCommandList, (void **)&l));
     for (int n = 1; !frames || n <= frames; n++) {
         ID3D12CommandList *ls[1] = {(ID3D12CommandList *)l};

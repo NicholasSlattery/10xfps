@@ -170,7 +170,7 @@ def compiler(bits: int) -> dict:
 
 
 def cl(folder: Path, src: str, out: str, bits: int, defines: dict | None = None, dll: bool = True, libs: tuple = ("user32.lib",), more: tuple = ()) -> Path:
-    """Compile one C file. The old result goes first, so that a failed build can never be mistaken for a new one."""
+    """Compile one C or C++ file. The old result goes first, so that a failed build can never be mistaken for a new one."""
     target = folder / out
     target.unlink(missing_ok=True)
     args = ["cl", "/nologo", "/O2", "/W3", "/MT", "/D_CRT_SECURE_NO_WARNINGS", *(["/LD"] if dll else []), *more,
@@ -181,8 +181,100 @@ def cl(folder: Path, src: str, out: str, bits: int, defines: dict | None = None,
         (folder / f"{Path(out).stem}{x}").unlink(missing_ok=True)
     if r.returncode or not target.is_file():
         target.unlink(missing_ok=True)
-        raise Fail("It does not compile, and nothing old was kept:\n" + (r.stdout + r.stderr).strip()[-2500:])
+        text = (r.stdout + r.stderr).strip()  # the first errors matter, the rest follows from them
+        raise Fail("It does not compile, and nothing old was kept:\n" + (text if len(text) < 3000 else text[:2500] + "\n..."))
     return target
+
+
+def files(folder: Path) -> list[Path]:
+    """Everything of yours that goes into a build: patch.c, and what helpers left in parts/."""
+    return [folder / "patch.c", *sorted((folder / "parts").glob("*.c"))]
+
+
+def let_live(dll: Path, seconds: float = 0) -> None:
+    """An antivirus may take a program away moments after it was built: new, unsigned, named like a Windows file, so it guesses. That is its right.
+    Say so and stop. Never build around it, and never tell anyone to switch it off."""
+    end = time.monotonic() + seconds
+    while True:
+        try:
+            with open(dll, "rb") as f:
+                f.read(2)
+        except PermissionError:
+            pass  # being looked at right now
+        except OSError as e:
+            raise Fail(f"The antivirus on this PC blocked {dll.name}, which was just built here from {dll.with_name('patch.c')}. It guesses, because the file is new, unsigned and named like a file of Windows. "
+                       "Do not switch the antivirus off, add an exception or rewrite the code until it passes. The source can be read, and the file can be sent to the antivirus maker as a false alarm "
+                       "(for Windows Defender: https://www.microsoft.com/wdsi/filesubmission). Try again after its answer.") from e
+        if time.monotonic() >= end:
+            return
+        time.sleep(0.25)
+
+
+def compile_patch(folder: Path, out: str, bits: int, defines: dict) -> Path:
+    """patch.c, every parts/<name>.c with its own install_<name>(), and changed shaders if there are any."""
+    parts, src, defines = files(folder)[1:], "patch.c", dict(defines)
+    if parts:
+        for p in parts:
+            if not re.fullmatch(r"[a-z][a-z0-9_]*", p.stem) or not re.search(rf"\binstall_{p.stem}\s*\(\s*void\s*\)", p.read_text("utf-8", "replace")):
+                raise Fail(f"parts/{p.name}: needs a lower-case name with letters, digits and _, and its own `static void install_{p.stem}(void)`.")
+        src = "all.c"
+        (folder / src).write_text('#include "patch.c"\n' + "".join(f'#include "parts/{p.name}"\n' for p in parts)
+                                  + "static void install_parts(void) { " + " ".join(f"install_{p.stem}();" for p in parts) + " }\n", "utf-8")
+        defines["TENX_PARTS"] = ""
+    if (folder / "shaders.inc").is_file() and "TENX_LAB" not in defines:
+        shutil.copyfile(TEMPLATES / "shaders.h", folder / "shaders.h")
+        defines["TENX_SHADERS"] = ""
+    return cl(folder, src, out, bits, defines)
+
+
+def write_shaders(folder: Path, entries: list[tuple[str, str, bytes | None]]) -> None:
+    """shaders.inc for templates/shaders.h: (key, hash of the game's shader, our version). None instead of a version: only save the original."""
+    L = [f"static const BYTE sx_{h}[{len(b)}] = {{{','.join(map(str, b))}}};" for _, h, b in entries if b]
+    L.append("static const Changed changed[] = {" + ", ".join(f'{{"{k}", 0x{h}ull, ' + (f"sx_{h}, sizeof sx_{h}}}" if b else "NULL, 0}") for k, h, b in entries) + "};")
+    (folder / "shaders.inc").write_text("\n".join(L) + "\n", "utf-8")
+
+
+def _functions(text: str) -> tuple[dict[str, tuple[int, int]], str]:
+    """Every function's body in C code, and the code without comments and strings (same length, so that places fit)."""
+    bare = re.sub(r'/\*.*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'', lambda m: re.sub(r"[^\n]", " ", m[0]), text, flags=re.S)
+    out, depth, start, name = {}, 0, 0, ""
+    for m in re.finditer(r"[{}]", bare):
+        if m[0] == "{":
+            if not depth:
+                head = re.search(r"(\w+)\s*\([^;{}]*\)\s*$", bare[start:m.start()])
+                name, at = (head[1], start + head.start()) if head else ("", 0)
+            depth += 1
+        elif depth:
+            depth -= 1
+            if not depth:
+                if name:
+                    out[name] = (at, m.end())
+                start = m.end()
+    return out, bare
+
+
+def unused(folder: Path) -> tuple[list[str], list[str]]:
+    """Functions of yours that nothing leads to from install(), and the keys that are only asked for in there. Code that was pasted in and never wired
+    up compiles without a word (Microsoft's compiler says nothing about it in C) and then measures as "does nothing"."""
+    text = "\n".join(p.read_text("utf-8", "replace") for p in files(folder))
+    spans, bare = _functions(text)
+    outside, at = "", 0
+    for a, b in sorted(spans.values()):
+        outside, at = outside + bare[at:a] + " ", b
+    # At file level a name counts as used only in a table or a macro, not in its own declaration.
+    outside = re.sub(r"(?m)^[^\n={}#]*\)\s*;", "", outside + bare[at:])
+    live, new = set(), [n for n in spans if n == "install" or n.startswith("install_") or re.search(rf"\b{n}\b", outside)]
+    while new:
+        n = new.pop()
+        if n not in live:
+            live.add(n)
+            new += [x for x in set(re.findall(r"\w+", bare[slice(*spans[n])])) if x in spans and x not in live]
+    dead = [n for n in spans if n not in live]
+    asked: dict[str, list[bool]] = {}
+    for m in re.finditer(r'\b(?:on|amount|setting)\("([^"+]+)"', text):
+        if bare[m.start()] != " ":  # not in a comment
+            asked.setdefault(m[1], []).append(any(spans[n][0] <= m.start() < spans[n][1] for n in dead))
+    return dead, sorted(k for k, x in asked.items() if all(x))
 
 
 def fingerprint(*files: Path) -> str:
@@ -193,11 +285,13 @@ def fingerprint(*files: Path) -> str:
     return h.hexdigest()[:8]
 
 
-def build(name: str) -> dict:
-    folder = home() / "patches" / name
+def build(folder: str, name: str = "") -> dict:
+    """`name`: what it is called in the game, if its folder has another name for now."""
+    folder, name = home() / "patches" / folder, name or folder
     if not (folder / "patch.c").is_file():
         raise Fail(f"No patch called {name!r}. Start one with `fps patch new`.")
     proxy, bits = (folder / "target.txt").read_text("utf-8").split()
-    b = fingerprint(folder / "patch.c", folder / "tenx.h")
-    dll = cl(folder, "patch.c", f"{proxy}.dll", int(bits), {"TENX_NAME": f'"{name}"', "TENX_BUILD": f'"{b}"'})
-    return {"dll": str(dll), "ini": str(folder / f"{name}.ini"), "proxy": proxy, "bits": int(bits), "name": name, "build": b}
+    b = fingerprint(*files(folder), folder / "tenx.h", folder / "shaders.inc")
+    dll = compile_patch(folder, f"{proxy}.dll", int(bits), {"TENX_NAME": f'"{name}"', "TENX_BUILD": f'"{b}"'})
+    let_live(dll)
+    return {"unused": unused(folder)[0], "dll": str(dll), "ini": str(folder / f"{name}.ini"), "proxy": proxy, "bits": int(bits), "name": name, "build": b}

@@ -39,7 +39,7 @@ def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, on
     keys: dict[int, tuple[int, str]] = {}
     sums: dict = defaultdict(lambda: defaultdict(lambda: [0.0, 0, 0.0]))
     sides: dict = defaultdict(lambda: [0, 0.0, 0.0, 0.0])
-    use, last, lost, now, wanted = False, 0.0, [], 0, trial or 0
+    use, last, lost, now, wanted, began = False, 0.0, [], 0, trial or 0, None
     for line in _file(name).read_text("utf-8", "replace").splitlines():
         t = line.split(" ", 3) if line[:1] == "K" else line.split()
         try:
@@ -51,6 +51,7 @@ def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, on
                 last = float(t[1])
                 use = start <= last < end and now == wanted
                 if use:
+                    began = last if began is None else began
                     s = sides[int(t[7])]
                     for i, v in enumerate((t[2], t[3], t[4], t[8])):
                         s[i] += float(v)
@@ -74,7 +75,7 @@ def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, on
             for i in range(3):
                 rows[QUEUE[queue], _title(label, detail)][s][i] += x[i] / sides[s][0]
     return {
-        "seconds": last, "lost": lost[-1] - lost[0],
+        "seconds": last, "began": began, "lost": lost[-1] - lost[0],
         "sides": [{"side": "ABCDEF"[s], "frames": int(v[0]), "fps": round(v[0] / v[3] * 1e6, 1), "graphics_ms": round(v[1] / v[0] / 1000, 2),
                    "compute_ms": round(v[2] / v[0] / 1000, 2)} for s, v in sorted(sides.items())],
         "steps": sorted(({"queue": q, "step": n, "ms": [round(by[s][0] / 1000, 3) for s in order], "commands": [round(by[s][1]) for s in order],

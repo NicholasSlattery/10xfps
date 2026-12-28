@@ -16,7 +16,41 @@ ones: 45 to 50 fps where the average is 61.
 benchmark, about 82 in the real level `m3\12_valley`. Do not tune for the benchmark. The real level as a repeatable run: `MetroExodus.exe -benchmark m3\12_valley
 -bench_runs 1` (it cannot save the game in that mode). Setting `r_lod` through `-bench_options` crashed the game at the end of loading.
 
-## Proven: draw less for the same picture (+15 to +17%)
+## Install it
+`fps install "Metro Exodus Enhanced Edition"`, with the game closed. It builds the patch on your PC, puts one DLL and one ini next to the exe, and `fps undo` takes them out. Needs Microsoft's free C++
+Build Tools (several GB). Only for the version of the game whose exe carries the stamp `6a9047de` (Epic, December 2026); any other is refused, nothing is changed.
+
+Twice: seven shaders of the bounced light are made from your own copy of the game, never shipped. After the first `fps install`, start the game, load a level, quit, and run the same command again. Until
+then you have everything but that part. `metro-exodus.ini` switches each part. The two trades are in there too, off: `engine_tsr=1`, `fog_half=1`.
+
+Windows Defender blocked some freshly built copies in tests of the installer (`Wacatac.H!ml`, a guess by its learning part). The installer says so and leaves the game alone. Do not add an exception.
+
+What was checked in this very form: one start up to the menu, all hooks active, all seven shaders in place. Its fps were measured in the lab, with the same code and settings, not again after that.
+
+## Proven: the best set (+23% with the same picture, +35% with a worse one)
+Everything on against everything off, inside one start, 3 runs a side of 30 s. RTX 4060 laptop, window of 2560x1440, no cap, DLSS file 310.1 with model E on both
+sides at Balanced, quality Ultra, tessellation and HairWorks off on both sides, `m3\12_valley`, standing still at the lake where the opening ride ends (eye 471 / 2 / -693):
+
+| Set | off | on | gain | 1% low |
+|---|---|---|---|---|
+| the four fixes below + light and ray structures every second frame | 82.8 | 101.7 fps | +23% | 60.3 to 70.8, +17% |
+| the same + the engine's own upscaler + fog every second frame (**a trade**) | 82.6 | 111.4 fps | +35% | 61.7 to 76.0, +23% |
+| only what is new in the second row, on top of the four fixes | 97.1 | 110.5 fps | +14% | no change |
+
+- **Bounced light every second frame** (+5% alone, single run; +4% with 3 runs together with two processor cures that give nothing at this limit). Seven compute shaders (`8429dc58dd4daae3 abbb9b1d0760ea1b fe425a89b11d9179 f5ceae1a32ab0641
+  c43a53d7d8f501ce 379237355f5df7f0 3ad3680b482dc91a`: pretrace, trace, light, gapfix, tacbm3, blur, visfield) ask the frame number (`b0[4].y`) first. In a resting frame
+  tacbm3 carries the finished light over with the motion vectors, blur copies, the others leave at once. Always all seven. Full frames must use frame/2 for the
+  checkerboard, or half the pixels never get a ray. The recipe `scripts/tenx/recipes/metro_light.py` makes them from the user's own game; the changed copies are never shipped.
+- `tlas_rest=1`: the ray tracing structures are built every second frame, through the engine's own way out (`raytrace_anim`). +1 to +2%, single runs.
+- `engine_tsr=1`: the engine's own upscaler, one byte at 0xdce53c. +10% alone, single run. **It loses thin things**: reed stems vanish and the heads float in the air.
+- `fog_half=1`: the fog volume rests every second frame while the camera stands still. About +1.5%, single runs. Nothing while you move.
+
+Same picture: standing still, averaged pictures differ less than two of the same setting do. During the opening ride (about 40 alternating pictures) no trails were seen.
+Not looked at: a moving torch, muzzle flashes, opened doors. There the light may trail, it needs twice as long to settle. The original DLSS file was not measured with it.
+
+To go on from here: `fps lab new "<game>" --ready metro-exodus` puts the code into the lab, without the seven shaders.
+
+## Proven before: draw less for the same picture (+15 to +17%)
 Four fixes together, switched on and off inside one start, 3 runs a side, RTX 4060 laptop, window of 2560x1440, no cap, DLSS file 310.1 with model E on both sides:
 
 | Place in `m3\12_valley` | off | on | gain | 1% low |
@@ -25,20 +59,19 @@ Four fixes together, switched on and off inside one start, 3 runs a side, RTX 40
 | second spot, world frozen (also with `pad_poll`, see below) | 87.7 | 101.2 fps | +15% | +13% |
 | lake shore, normal speed (also with `pad_poll`) | 89.7 | 104.3 fps | +16% | +14% |
 
-`fps lab new "<game>" --ready metro-sun-shadow`, then the keys. What each one gave alone, seen inside single runs only:
+What each one gave alone, seen inside single runs only:
 - `sun_shadow=2`: the far zones of the sun shadow take turns. +10 to +12%, the bulk of it. `=1` is the careful order: +7%.
 - `grass_zones=1`: each shadow zone gets only the grass that can touch it. +3%.
 - `grass_hidden=1`: grass behind hills and rocks is left out, asked of the engine's own depth copy. About +1%.
 - `rt_half=1`: the probes of the bounced light every second frame. +1%.
 
-**Not known yet:** the finished file was tidied after these runs and compiles, but has not run in the game in this form, neither in the lab nor as a DLL
-of its own. Nobody has walked around with it looking for lagging shadows or grass that pops up; pictures of standing scenes showed no difference.
-
 ## What a frame costs on the graphics card (lake shore, fixes on, 103 fps, one recording)
 Main picture 2.4 ms (about 1,140 draws, 5 million triangles, no single big one), upscaler 1.2, ray tracing structures 1.15, sun shadows 1.0, denoiser blur 0.55,
 light 0.47. If a step were free, seen in single runs: upscaler +15%, sun shadows +21% (before the fixes), all ray tracing on the compute queue +15%, screen
 reflections +6%, denoiser +5%, light shafts +2 to +4%, terrain +3%. A 4 by 4 coarser shading of the materials: only +2.5%, so triangles cost, not pixels.
-**Heat is the limit**: 86 C and 1,830 to 1,950 of 3,105 MHz all the time. Filling gaps on the graphics queue only lowers the clock. Only less work helps.
+**The card's power is the limit, and the processor's clock hangs on it**: with the card fully loaded the fast cores ran at 2.6 to 2.9 GHz, with the card relieved at 4.0 GHz.
+So less work for the card pays twice. The cause was not found.
+**Heat**: 86 C and 1,830 to 1,950 of 3,105 MHz all the time. Filling gaps on the graphics queue only lowers the clock. Only less work helps.
 
 ## What helps, but changes the picture (single passes before, so not proven either)
 Extreme to Ultra quality, tessellation off, HairWorks off (`user.cfg`: `r_quality_level 3`, `r_dx11_tess 0`, `r_fur 0`): 40 to 61 fps
@@ -60,12 +93,24 @@ Seen inside single runs: seven rewritten shaders (3 runs a side for five of them
 hidden terrain left out, detail levels matched to the real pixels, fewer moving things in ray tracing, sending ray tracing work off earlier. Job threads on the
 economical cores: 2 to 4% slower.
 
+**Big replacements that failed** (single runs in the lab):
+- Culling on the graphics card in two phases: grass -11%, trees -25%, land nothing.
+- Simpler meshes made while the game runs, half a pixel of error: +1.5% alone, nothing on top of the set above. Even the coarsest always: +4%.
+- Culling moved from the thread that feeds Direct3D to a worker, and the first commands handed over at once: +5 to +6% only with the card made idle, nothing in the real game.
+- Not waiting for the depth of the frame before (`visibility_fetch_sw`, 2.5 ms of waiting): nothing, the wait only moves elsewhere.
+- Fewer workers woken per batch, threads kept awake or pinned to cores, descriptor copies in one call: nothing.
+- An upscaler of our own in one pass: +5 to +7%, but the engine's own is 4% faster than that.
+- Rewritten screen reflections, weak rays left out: nothing. Water rays without a list: -2%.
+- Sun: things that touch no texel, or lie wholly in the smaller zone, left out: nothing.
+
 ## Where to go next
-Nobody tried a cure for the upscaler beyond the newer DLSS file (its effect on fps was not measured), though it is worth about 15%. Nobody replaced a whole pass (main picture, shadows, ray tracing) by another method: everything above
-is a trim. With nearly all drawing and ray tracing left out by accident, one run showed 154 fps instead of 97. So cheaper drawing alone ends about there, and anything
-beyond that has to come from the processor's side.
+Ceilings, single runs: the whole bounced light free +12%, all reflections free +8%, far sun zones never redrawn +5%, fog free +4%. Nearly everything on the card free
+gave only +21% more, so 10x is not in this engine on this laptop. An upscaler as cheap as the engine's that keeps thin stems would be worth about 10%.
 
 ## Traps
+- The game fills its import table a second time while it starts, and Epic's overlay takes over `GetProcAddress`. A hook put there once is wiped without a word: set it again
+  each time a DLL is loaded, as `gpu-timer.c` does, and look for your line in the log.
+- `raytrace_undersample` runs backwards: 0 is slower than 1, 2 is faster.
 - **Never switch off the "minimum input latency" brake** (`use_minimum_input_latency_state`): the game locked up. Never switch `r_via` in the running game: it crashed.
 - The day goes on while you measure. At one spot the same settings gave 94, 104 and 118 fps, depending on the sun. Freeze the world, or flip on and off in one run.
 - Hitches at a steady beat of 5.2 s were not the game's: HP's System Management window, left open, stopped the whole computer. `fps watch --stops` shows that.

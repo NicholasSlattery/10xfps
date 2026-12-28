@@ -85,14 +85,15 @@ def judge(noise: list[tuple[float, float]], change: list[tuple[float, float]]) -
     return "same", "The changed game differs from the original no more than the original differs from itself."
 
 
-def compare(before: list[Path], after: list[Path]) -> dict:
+def compare(before: list[Path], after: list[Path], both: bool = False) -> dict:
+    """`both`: the pictures with the change were taken at two moments as well, so how much they differ from each other is noise too."""
     if len(before) < 2 or not after:
         raise Fail("Needs at least two --before shots (same settings, same spot) and one --after shot. "
                    "The first two show how much shots differ when nothing changed.")
     sizes = {size(p) for p in before + after}
     if len(sizes) > 1:
         raise Fail(f"The screenshots have different sizes: {sorted(sizes)}. Compare at the same output resolution.")
-    noise = [distance(a, b) for a, b in itertools.combinations(before, 2)]
+    noise = [distance(a, b) for side in ((before, after) if both else (before,)) for a, b in itertools.combinations(side, 2)]
     out = home() / "looks"
     out.mkdir(exist_ok=True)
     pairs = [(a, b) for a in before for b in after]

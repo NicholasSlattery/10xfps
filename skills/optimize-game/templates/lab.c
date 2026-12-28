@@ -13,6 +13,7 @@
 static volatile LONG side_now;
 static void lab_frame(int source);
 #endif
+#include "behind.h"
 #include "exports.h" /* passes every call on to the real @PROXY@.dll */
 #include <d3d11.h>
 #include <dxgi1_2.h>
@@ -192,7 +193,7 @@ static void read_trial(const char *file) {
         x->ready = 1;
         if (x->kind == 's') {
 #ifdef TENX_TIMER
-            if (nskips < 8) snprintf(skips[nskips++], sizeof skips[0], "%s", x->key);
+            skip_add(x->key);
 #else
             note("U %d %s", t->id, x->key); x->ready = 0;
 #endif
@@ -278,8 +279,10 @@ static void read_all(void) {
 typedef HRESULT(STDMETHODCALLTYPE *PresentFn)(void *, UINT, UINT); typedef HRESULT(STDMETHODCALLTYPE *Present1Fn)(void *, UINT, UINT, const void *);
 typedef BOOL(WINAPI *SwapFn)(HDC);
 static PresentFn real_present; static Present1Fn real_present1; static SwapFn real_swap;
-static HRESULT STDMETHODCALLTYPE lab_present(void *s, UINT a, UINT b) { HRESULT r = real_present(s, a, b); if (!(b & DXGI_PRESENT_TEST)) lab_frame(2); return r; }
-static HRESULT STDMETHODCALLTYPE lab_present1(void *s, UINT a, UINT b, const void *p) { HRESULT r = real_present1(s, a, b, p); if (!(b & DXGI_PRESENT_TEST)) lab_frame(3); return r; }
+/* "Nobody can see you" (DXGI_STATUS_OCCLUDED) is no reason to stop drawing while the lab measures. */
+#define SEEN(r) (behind_on && (r) == DXGI_STATUS_OCCLUDED ? S_OK : (r))
+static HRESULT STDMETHODCALLTYPE lab_present(void *s, UINT a, UINT b) { HRESULT r = real_present(s, a, b); if (!(b & DXGI_PRESENT_TEST)) lab_frame(2); return SEEN(r); }
+static HRESULT STDMETHODCALLTYPE lab_present1(void *s, UINT a, UINT b, const void *p) { HRESULT r = real_present1(s, a, b, p); if (!(b & DXGI_PRESENT_TEST)) lab_frame(3); return SEEN(r); }
 static BOOL WINAPI lab_swap(HDC d) { BOOL r = real_swap(d); lab_frame(6); return r; }
 
 static void slot(void *object, int at, void *to, void *real) { /* all objects of a class share one table of functions */
@@ -385,9 +388,10 @@ static DWORD WINAPI watcher(void *unused) {
         if (k % 10 == 9) { /* once a second */
             LONG now = frames_seen;
             note("H %.0f %ld %ld %s", now_ms(), now, chosen, build);
+            if (behind_step(now)) note("W 1");
             quiet = now == before ? quiet + 1 : 0; before = now;
 #ifdef TENX_TIMER
-            if (!chosen && quiet >= 8) listen(); /* the timer's own hooks see nothing: not Direct3D 12 after all */
+            if (!chosen && !chains && quiet >= 8) listen(); /* the timer's own hooks see nothing: not Direct3D 12 after all. With a swap chain it is only a long loading time */
 #else
             if (!chosen && quiet >= 2) listen();
 #endif
@@ -406,6 +410,8 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) {
         snprintf(p, sizeof p, "%s\\" TENX_NAME ".ini", at);
         GetPrivateProfileStringA("lab", "folder", "", folder, sizeof folder, p);
         if (!folder[0]) return TRUE;
+        behind_on = GetPrivateProfileIntA("lab", "behind", 1, p);
+        if (behind_on) full_power();
         InitializeCriticalSection(&writing);
         snprintf(p, sizeof p, "%s\\lab.txt", folder);
         out_file = fopen(p, "w");

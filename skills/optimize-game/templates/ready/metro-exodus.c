@@ -1,5 +1,10 @@
 /* game: metroexodus.exe
- * ini: ; Metro Exodus Enhanced Edition: four fixes that draw less for the same picture. All are off until you have measured them yourself
+ * build: 6a9047de
+ * recipe: metro_light
+ * best: sun_shadow=2 grass_zones=1 grass_hidden=1 rt_half=1 tlas_rest=1 light_half=1
+ * proof: 82.8 to 101.7 fps (+23%), 1% low 60.3 to 70.8, 3 runs a side, same picture. RTX 4060 laptop, 2560x1440, standing still at the lake of the real level m3\12_valley
+ * proof: nobody has played a whole evening with it yet. Look at a moving torch and at opened doors: there the light may trail
+ * ini: ; Metro Exodus Enhanced Edition: draws and traces less for the same picture
  * ini: ; sun shadow: 2 = the most speed, 1 = careful (everything within 15 m is redrawn every frame), 0 = off
  * ini: sun_shadow=0
  * ini: ; grass: draw a clump only into the shadow zones it can touch
@@ -8,6 +13,15 @@
  * ini: grass_hidden=0
  * ini: ; bounced light: refresh the probes every second frame while the camera moves slowly
  * ini: rt_half=0
+ * ini: ; rays: rebuild the scene for them every second frame, unless you move fast or things come and go
+ * ini: tlas_rest=0
+ * ini: ; bounced light: trace and filter it every second frame, carry it along with the picture in between (counts from the start of the game;
+ * ini: ; needs the seven shaders that `fps install` makes from your own copy of the game)
+ * ini: light_half=0
+ * ini: ; A TRADE, looks different: 1 = the engine's own upscaler instead of DLSS (counts from the start of the game)
+ * ini: engine_tsr=0
+ * ini: ; A TRADE while standing still: fog every second frame. It runs in every frame as soon as you move or turn
+ * ini: fog_half=0
  *
  * ---- Metro Exodus Enhanced Edition: the far zones of the sun shadow take turns ----
  * The engine draws the landscape into a 4096 x 4096 shadow sheet with four zones (0 to 5, 15, 45 and 300 m) and does all four again
@@ -222,6 +236,68 @@ static void install_grass(void) {
     detour("+grass", base + 0xe31cb0, "\x44\x88\x44\x24\x18", 5, (void *)my_grass, &real_grass); /* r_detail_server::_render_groups */
 }
 
+/* ---- tlas_rest ---- */
+/* Build this frame? Remembers what the last build saw. `other`: 1 = the probe trace probably rests this frame, 0 = it runs, -1 = no such plan. */
+typedef struct { int have, rested; unsigned entries, unused, dying; float eye[3], dir[3]; double t; } Tlas;
+static int tlasWant(Tlas *s, int mode, int other, unsigned entries, unsigned unused, unsigned dying, const float *eye, const float *dir, double t) {
+    float d2 = 0, dot = 0; int rest;
+    for (int k = 0; k < 3; k++) { d2 += (eye[k] - s->eye[k]) * (eye[k] - s->eye[k]); dot += dir[k] * s->dir[k]; }
+    rest = s->have && t - s->t < 100 && entries == s->entries && unused == s->unused && dying == s->dying && d2 < 1 && dot > 0.9f;
+    if (mode != 3 && s->rested) rest = 0;                                      /* never two in a row */
+    if (mode == 1 && other == 1) rest = 0;                                     /* the frame that is light already does the building */
+    if (mode == 2 && other == 0) rest = 0;                                     /* or: build in the frame that traces the probes */
+    if (!rest) { memcpy(s->eye, eye, 12); memcpy(s->dir, dir, 12); s->entries = entries; s->unused = unused; s->dying = dying; }
+    s->t = t; s->have = 1; s->rested = rest;
+    return !rest;
+}
+/* dxrt_animate (dc1290) first runs its queues of arrivals and departures and then, with raytrace_anim = 0, leaves (dc139e: cmp, je dc1abf):
+ * no skinning for rays, no refit, no new top level. That is the engine's own way out, only this one function reads the setting (three
+ * places, dc139e dc1576 dc1645), and the structures it leaves behind belong together. Used here for single frames. */
+static int tlasEnter(int other) {
+    static Tlas s; int mode = on("tlas_rest"), *anim = (int *)(base + 0x164c9b8), was = *anim;
+    if (mode < 1 || mode > 3 || !was) { s.have = 0; return was; }
+    if (!tlasWant(&s, mode, other, *(volatile unsigned *)(base + 0x2f64950), *(volatile unsigned *)(base + 0x2fc63dc), *(volatile WORD *)(base + 0x27c377a),
+                  (const float *)(base + 0x27c0560), (const float *)(base + 0x27c0570), now_ms())) *anim = 0;
+    return was;
+}
+static void tlasLeave(int was) { int *anim = (int *)(base + 0x164c9b8); if (*anim != was) *anim = was; }
+
+/* ---- fog volume every second frame while the camera is (nearly) still ----
+ * fog_half=1  VIA_solver::compute (0xe0dc00: via_compute + via_integrate) rests every second frame, but only if the view has turned less than
+ *             a quarter of a fog cell and moved less than 2 cm since its last run. Otherwise it runs in every frame, as before.
+ * fog_half=2  rests every second frame whatever the camera does. For the price tag only: the fog swims when you turn.
+ * 0 = the original. The fog is 9 tenths its own past, which the engine moves along with the camera itself; that is the reprojection used here.
+ * The trap: the solver keeps two pasts at +0x10 and +0x18, reads [frame & 1] and writes the other. Running every second frame it would read the
+ * same old one for ever. So remember the one written last and make sure it is the one to be read (two pointers change places, no reference count changes). */
+typedef void (*OfFog)(BYTE *, size_t, size_t, size_t);
+static OfFog of_real_fog;
+static struct { BYTE *self; void *last; unsigned frame; int have, runs, rests; float view[16]; } fogv;
+static void of_eye(const float *m, float *rot, float *pos) { /* works for both ways to store a view matrix */
+    int cols = fabsf(m[3]) + fabsf(m[7]) + fabsf(m[11]) > 1e-3f; /* the shift sits in the 4th column */
+    for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) rot[i * 3 + j] = cols ? m[j * 4 + i] : m[i * 4 + j];
+    for (int i = 0; i < 3; i++) { pos[i] = 0; for (int j = 0; j < 3; j++) pos[i] -= rot[i * 3 + j] * (cols ? m[j * 4 + 3] : m[12 + j]); }
+}
+static int of_quiet(const float *now, const float *then) {
+    float r0[9], r1[9], p0[3], p1[3], far2 = 0;
+    of_eye(now, r0, p0); of_eye(then, r1, p1);
+    for (int i = 0; i < 9; i++) if (!(fabsf(r0[i] - r1[i]) < .002f)) return 0; /* also when it is not a number */
+    for (int i = 0; i < 3; i++) far2 += (p0[i] - p1[i]) * (p0[i] - p1[i]);
+    return far2 < .02f * .02f;
+}
+static void my_fog(BYTE *self, size_t b, size_t c, size_t d) {
+    int mode = on("fog_half"); unsigned f = *(volatile unsigned *)(base + 0x16f95dc); void **slot = (void **)(self + 0x10);
+    const float *view = (const float *)(base + 0x27c05a0);
+    if (!*(volatile int *)(base + 0x164e540)) { fogv.have = 0; of_real_fog(self, b, c, d); return; } /* r_via 0: it only clears */
+    if (mode && fogv.have && fogv.self == self && f == fogv.frame + 1 && (slot[0] == fogv.last || slot[1] == fogv.last) && (mode == 2 || of_quiet(view, fogv.view))) {
+        fogv.rests++; fogv.have = 2; /* have 2: rested once, so the next one runs: its frame is not frame + 1 */
+        return;
+    }
+    if (fogv.have == 2 && fogv.self == self && slot[f & 1] != fogv.last && slot[~f & 1] == fogv.last) { slot[~f & 1] = slot[f & 1]; slot[f & 1] = fogv.last; }
+    of_real_fog(self, b, c, d);
+    if (!mode) { fogv.have = 0; return; }
+    fogv.self = self; fogv.last = slot[~f & 1]; fogv.frame = f; fogv.have = 1; memcpy(fogv.view, view, sizeof fogv.view);
+    if (!(++fogv.runs & 1023)) say("fog_half: %d runs, %d rests; eye matrix %.3f %.3f %.3f %.3f / %.3f %.3f %.3f %.3f", fogv.runs, fogv.rests, view[0], view[1], view[2], view[3], view[12], view[13], view[14], view[15]);
+}
 /* ---- rt_half: the probes of the bounced light (DDGI) ----
  * They are traced in every second frame while the camera stays within 25 cm and 3 degrees; the frame after counts double, so that light changes
  * as fast as before. Every command is checked before it is left out. */
@@ -259,7 +335,7 @@ static void rtFrame(void) {
 }
 static void rtMyAnimate(BYTE *self) {
     rtFrame();
-    rtAnimate(self);
+    { int was = tlasEnter(rt.half ? (rt.have && !rt.missed) : -1); rtAnimate(self); tlasLeave(was); }
 }
 static void rtMyUpdate(BYTE *self) {
     rtFrame();
@@ -406,6 +482,8 @@ static void install(void) {
     base = (BYTE *)game; nt = (IMAGE_NT_HEADERS *)(base + ((IMAGE_DOS_HEADER *)game)->e_lfanew);
     if (nt->FileHeader.TimeDateStamp != BUILD) { say("NOT active, another version of the game"); return; }
     install_grass();
+    detour("+fog_half", base + 0xe0dc00, "\x48\x8b\xc4\x88\x50\x10", 6, (void *)my_fog, &of_real_fog);
+    patch("engine_tsr", base + 0xdce53c, "\x74\x07\xe8\xad\x39", "\xeb\x07\xe8\xad\x39", 5); /* je -> jmp: past DLSS, as when the card has none */
     install_probes();
     for (int i = 0; i < 5; i++) if (memcmp(base + hooks[i].at, hooks[i].code, hooks[i].len)) { say("sun_shadow: NOT active, the code is not what was expected"); return; }
     if (memcmp(base + 0x40f315, "\xff\x90\x80\x01\x00\x00", 6)) { say("sun_shadow: NOT active, the code is not what was expected"); return; }

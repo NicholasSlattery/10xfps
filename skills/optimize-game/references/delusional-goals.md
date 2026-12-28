@@ -93,6 +93,19 @@ A later session, with the lab: one start instead of dozens, a verdict in 9 secon
 | 91 minutes | the helpers' best idea lay unread that long | every idea goes into the queue when it arrives, dearest first |
 | hours of writing | 36 scripts for things every game needs | `lab run`, `lab set 0x...`, `live --names`, `live --settings`, `gpu --frame` |
 
+The third session, ten hours for +23% with the same picture (3 runs a side, in the lab). What it lost, and what does it now:
+
+| Lost on | Now |
+|---|---|
+| the unchanged game was suddenly at 38 fps instead of 101, and ideas were judged on it | `NOT COMPARABLE`, before any verdict |
+| the game stood still whenever the user touched another window | the lab keeps it running |
+| pasted code that nothing called, measured as "does nothing" | the build names it |
+| ten shaders and nine keys, put together by hand for the last proof | `lab prove --everything`, `lab keep --shader all` |
+| one spot picked by hand, and nobody knew if it was a bad one | `lab tour` |
+| charger, recording and overlays, asked about one at a time over hours | `fps preflight`, once, before the first start |
+| helpers that ran out of their allowance with everything still in their heads | a folder each, `first.md` after 10 minutes, code on disk |
+| "what are you waiting for?" | say it before you wait |
+
 ## The other half: do not fool yourself
 
 A delusional goal with a soft scoreboard gives you delusional results. So:
@@ -111,6 +124,10 @@ parts away from the game: reading separate sources, looking at disassembly, writ
 "how do the three best engines do this". Each answer goes into the queue at once: `fps lab add "<game>" "<idea>" --step ... --cure ... --worth 12 --by "helper 2"`, with `--risky`
 if it may crash. Ideas without code go in too, so that they are not forgotten. `fps lab run` tests the most promising first and the risky ones last.
 **A new round after every proven win**, with the new price list. In the session above six helpers started in minute 7, and none after that: they never saw the list the wins had made.
+
+**A helper can stop at any moment**, because its allowance is used up or it crashed. So each one gets a folder of its own and three rules: `first.md` within 10 minutes (what it looks at, what it
+expects), code and findings to disk as they come, `result.md` at the end with the idea, the file and how to test it. Another helper goes on in the same folder, with the words "read what is there first".
+You read `result.md`, not the whole conversation: your own memory has to last until the end. Several accounts or models? Spread the helpers over them from the start, not when the first one is empty.
 
 For a risky patch, a
 second model as **reviewer** is worth it. Ask it: is the win real, what breaks, is it worth its complexity?

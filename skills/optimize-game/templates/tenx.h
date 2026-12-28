@@ -120,14 +120,17 @@ static int write_code(BYTE *at, const void *bytes, size_t n) {
 #ifdef TENX_PATCH
 /* ---- switches: one key in the ini's [patches] each. In the lab they change while the game runs ---- */
 typedef struct { char key[48]; volatile double value; volatile LONG asked; int edits; } Switch;
-static Switch switches[64]; static volatile LONG nswitches, making;
+static Switch switches[128]; static volatile LONG nswitches, making;
 
 static Switch *setting(const char *key) {
-    Switch *s = NULL; char v[64];
-    for (int i = 0; i < nswitches; i++) if (!strcmp(switches[i].key, key)) return &switches[i];
+    static struct { const char *asked; Switch *is; } known[512]; /* the same text at the same place: no search. A hook asks this for every draw */
+    Switch *s = NULL; char v[64]; unsigned at = (unsigned)(((uintptr_t)key >> 3) * 0x9E3779B1u) >> 23;
+    if (known[at].asked == key && (s = known[at].is) && !strcmp(s->key, key)) return s;
+    s = NULL;
+    for (int i = 0; i < nswitches; i++) if (!strcmp(switches[i].key, key)) { known[at].is = &switches[i]; known[at].asked = key; return &switches[i]; }
     while (InterlockedExchange(&making, 1)) Sleep(0);
     for (int i = 0; i < nswitches; i++) if (!strcmp(switches[i].key, key)) s = &switches[i];
-    if (!s && nswitches < 63) {
+    if (!s && nswitches < 127) {
         s = &switches[nswitches];
         strncpy(s->key, key, sizeof s->key - 1);
         GetPrivateProfileStringA("patches", key, "0", v, sizeof v, ini); /* off unless switched on */
@@ -135,27 +138,37 @@ static Switch *setting(const char *key) {
         InterlockedIncrement(&nswitches);
     }
     InterlockedExchange(&making, 0);
-    return s ? s : &switches[63];
+    return s ? s : &switches[127];
 }
 /* Ask these inside your function, every time it runs, so that the lab can switch it while the game plays. */
 static double amount(const char *key) { Switch *s = setting(key); s->asked++; return s->value; }
 static int on(const char *key) { return (int)amount(key); }
 
 /* ---- changed code: in place while its key is on, the original bytes while it is off ---- */
-typedef struct { Switch *s; BYTE *at, was[32], mine[32]; int n, in; } Edit;
-static Edit edits[64]; static int nedits;
+typedef struct { Switch *s; const char *name; BYTE *at, was[32], mine[32]; int n, in; } Edit;
+static Edit edits[128]; static int nedits;
 static int edit_set(Edit *e, int in) {
     if (e->in != in && write_code(e->at, in ? e->mine : e->was, e->n)) e->in = in;
     return e->in == in;
+}
+
+/* The code is not what was expected. A game update, or did we change that place ourselves a moment ago? */
+static int not_expected(const char *name, BYTE *at, int n) {
+    for (int i = 0; at && i < nedits; i++) if (edits[i].in && at < edits[i].at + edits[i].n && edits[i].at < at + n) {
+        say("%s: NOT active, your own \"%s\" already sits at this place. One function gets one detour: put both cures into one hook", name, edits[i].name);
+        return 0;
+    }
+    say("%s: NOT active, the code is not what was expected (game update?)", name);
+    return 0;
 }
 
 /* Overwrite code, only if the bytes there are the expected ones. A game update then switches the patch off, not the game.
  * Call it always, not inside if (on(...)): it follows its key by itself. A name that starts with '+' stays in place whatever the keys say. */
 static int patch(const char *name, BYTE *at, const void *expected, const void *bytes, size_t n) {
     Edit *e = &edits[nedits]; int always = name[0] == '+';
-    if (!at || memcmp(at, expected, n)) { say("%s: NOT active, the code is not what was expected (game update?)", name); return 0; }
-    if (n > sizeof e->was || nedits >= 64) { say("%s: NOT active, at most 32 bytes and 64 patches", name); return 0; }
-    e->s = always ? NULL : setting(name); e->at = at; e->n = (int)n; e->in = 0;
+    if (!at || memcmp(at, expected, n)) return not_expected(name, at, (int)n);
+    if (n > sizeof e->was || nedits >= 128) { say("%s: NOT active, at most 32 bytes and 128 patches", name); return 0; }
+    e->s = always ? NULL : setting(name); e->name = name; e->at = at; e->n = (int)n; e->in = 0;
     memcpy(e->was, at, n); memcpy(e->mine, bytes, n);
     nedits++;
     if (e->s) e->s->edits++;
@@ -169,7 +182,7 @@ static int patch(const char *name, BYTE *at, const void *expected, const void *b
  * them a jump, a call or relative to its own address: `fps code "<game>" <address>` prints this line ready to use. */
 static int detour(const char *name, BYTE *at, const void *expected, int n, void *mine, void *real) {
     static BYTE *room; static int used; BYTE *r, code[32]; INT32 rel;
-    if (!at || memcmp(at, expected, n)) { say("%s: NOT active, the code is not what was expected (game update?)", name); return 0; }
+    if (!at || memcmp(at, expected, n)) return not_expected(name, at, n);
     if (n < 5 || n > 32) { say("%s: NOT active, 5 to 32 bytes are needed", name); return 0; }
 #ifdef _WIN64
     static const BYTE jump[6] = {0xFF, 0x25, 0, 0, 0, 0}; void *rest = at + n;
@@ -200,11 +213,17 @@ static void (*frame_hook)(int);
 static void frame_done(void) { if (frame_hook) frame_hook(9); }
 
 static void install(void);
+#ifdef TENX_PARTS
+static void install_parts(void); /* parts/<name>.c next to patch.c, each with its own install_<name>(): made by the lab */
+#define INSTALL() do { install(); install_parts(); } while (0)
+#else
+#define INSTALL() install()
+#endif
 
 #ifdef TENX_LAB
 __declspec(dllexport) void tenx_start(const char *i, const char *l, void (*frame)(int)) {
     snprintf(ini, sizeof ini, "%s", i); snprintf(logfile, sizeof logfile, "%s", l); frame_hook = frame;
-    install();
+    INSTALL();
 }
 /* Returns the number of code changes that follow this key. A key nobody asked for yet is made: its function may not have run so far. */
 __declspec(dllexport) int tenx_set(const char *key, double v) {
@@ -230,6 +249,30 @@ __declspec(dllexport) void tenx_retire(void) {
 }
 BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) { (void)reserved; if (why == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(dll); return TRUE; }
 #else
+#ifdef TENX_SHADERS
+#include "shaders.h"
+#endif
+/* Is what the ini switches on really at work? A hook can sit in the right place and never be reached, which looks exactly like a cure that does
+ * nothing. So the log says after each minute which keys were used so far, until all of them were. */
+static DWORD WINAPI roll_call(void *unused) {
+    char all[4000], v[64], used[2000], idle[2000], before[2000] = "?";
+    (void)unused;
+    for (int minute = 0; minute < 240; minute++) {
+        Sleep(minute ? 60000 : 20000); used[0] = idle[0] = 0;
+        GetPrivateProfileStringA("patches", NULL, "", all, sizeof all, ini);
+        for (char *k = all; *k; k += strlen(k) + 1) {
+            int was = 0; char *to; GetPrivateProfileStringA("patches", k, "0", v, sizeof v, ini);
+            if (!(int)atof(v)) continue;
+            for (int i = 0; i < nswitches; i++) if (!strcmp(switches[i].key, k)) was = switches[i].asked > 0 || switches[i].edits > 0;
+            to = was ? used : idle;
+            snprintf(to + strlen(to), sizeof used - strlen(to), " %s", k);
+        }
+        if (strcmp(idle, before)) say("used so far:%s; on but not used yet:%s", used[0] ? used : " none", idle[0] ? idle : " none");
+        strcpy(before, idle);
+        if (!idle[0]) break;
+    }
+    return 0;
+}
 BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) {
     (void)reserved;
     if (why == DLL_PROCESS_ATTACH) {
@@ -241,7 +284,11 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) {
         snprintf(logfile, sizeof logfile, "%s\\" TENX_NAME ".log", folder);
         DeleteFileA(logfile);
         say(TENX_NAME " loaded, build " TENX_BUILD);
-        install();
+#ifdef TENX_SHADERS
+        shaders_install();
+#endif
+        INSTALL();
+        CloseHandle(CreateThread(NULL, 0, roll_call, NULL, 0, NULL));
     }
     return TRUE;
 }

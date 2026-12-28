@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, profile, scan, sensors, storage, wiki, win  # noqa: E402
+from tenx import Fail, bench, caps, changes, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, profile, ready, scan, sensors, storage, wiki, win  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -1098,6 +1098,234 @@ class Running(Base):
         self.assertEqual(r["code"], "0xc0000005")
         self.assertTrue(r["at"].startswith("tenxframes.exe"))
         self.assertEqual(crash.ours({**r, "calls": ["winmm.dll+0x10"]}, ["winmm.dll"]), ["winmm.dll+0x10"])
+
+
+class Loading(unittest.TestCase):
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_a_busy_game_is_not_a_dead_one(self):
+        """While a level loads, Windows calls the window hung for half a minute. A launch waits that out, a measurement does not."""
+        class User:
+            def GetForegroundWindow(self): return 1
+            def IsHungAppWindow(self, h): return 1
+        with mock.patch.multiple(win, _user=lambda: User(), processes=lambda: {7: "g.exe"}, windows=lambda *_: [], dialogs=lambda *_: [], _pid=lambda *_: 7, main_window=lambda *_: 1):
+            for focus, looks in ((True, 5), (False, 60)):
+                dog = win.Watchdog("g.exe", focus=focus)
+                for _ in range(looks - 1):
+                    dog.look()
+                self.assertEqual(dog.problem, "")
+                dog.look()
+                self.assertIn("does not answer", dog.problem)
+
+
+class LabKeys(Base):
+    def told(self):
+        text = (self.tmp / "lab.ini").read_text("utf-8-sig")
+        return dict(x.split("=", 1) for x in text.split("[patches]\n")[1].split("[flip]")[0].splitlines() if "=" in x)
+
+    def test_a_switch_of_the_last_test_goes_off_again(self):
+        lab.push(self.tmp, 1, ["p fog 0 2", "p sun 0 1"], None, {"held": "1"})
+        self.assertEqual(self.told(), {"held": "1"})
+        lab.push(self.tmp, 2, ["p sun 0 1"], None, {"held": "1"})
+        self.assertEqual(self.told(), {"fog": "0", "held": "1"})
+        lab.push(self.tmp, 0, [], None, {})  # let go of by the user as well
+        self.assertEqual(self.told(), {"fog": "0", "sun": "0", "held": "0"})
+
+    def test_your_own_patch_goes_in_when_the_lab_starts_again(self):
+        """Keys that only count while the game starts would otherwise come too late."""
+        scan = {"name": "G", "exe": str(self.tmp / "g.exe")}
+        where = lab.folder("G")
+        pushed = []
+        with mock.patch.multiple(lab, active=lambda g: False, _loader=lambda *a: self.tmp / "x.dll", build=lambda w, b: (Path("mine.dll"), "b"), push=lambda *a: pushed.append(a[3])), \
+                mock.patch.object(lab.patch, "allowed"), mock.patch.object(lab.patch, "source", return_value=("new", "")), mock.patch.object(lab.patch, "stand_in", return_value=("winmm", 64)), \
+                mock.patch.object(lab.win, "is_running", return_value=False), mock.patch.object(lab.changes, "apply", return_value={"id": "1"}):
+            where.mkdir(parents=True, exist_ok=True)
+            lab.new(scan, timer=False)
+            self.assertEqual((where / "patch.c").read_text(), "new")
+            (where / "patch.c").write_text("mine")
+            lab.new(scan, timer=False)
+        self.assertEqual(pushed, [None, Path("mine.dll")])
+        self.assertEqual((where / "patch.c").read_text(), "mine")
+
+
+class LabGuards(Base):
+    """What went wrong in a real session of ten hours, one test each."""
+
+    def test_a_base_that_moved_gives_no_verdict(self):
+        s = {"game": "g", "set": {"sun": "1"}}
+        self.assertEqual(lab.drifted(s, 38), "")  # nothing to compare with yet
+        for fps in (99, 101, 104):
+            lab._usual(s, fps)
+        self.assertEqual(lab.drifted(s, 94), "")
+        self.assertIn("Something else changed", lab.drifted(s, 38))
+        self.assertEqual(lab.drifted({**s, "set": {}}, 38), "")  # other things held: another base
+
+    def test_the_place_is_recognized(self):
+        r = random.Random(1)
+        here = [r.randrange(256) for _ in range(48 * 27)]
+        self.assertGreater(win.alike(here, [min(255, x + r.randrange(20)) for x in here]), 0.9)
+        self.assertLess(win.alike(here, [r.randrange(256) for _ in here]), 0.3)
+        sky = [250 - 8 * (i // 48) + r.randrange(6) for i in range(48 * 27)]  # bright above, dark below: like any other outdoor picture
+        self.assertLess(win.alike(sky, [250 - 8 * (i // 48) + r.randrange(6) for i in range(48 * 27)]), 0.3)
+
+    def test_many_pictures_in_one(self):
+        r, true = random.Random(3), bytes(range(0, 200)) * 8
+        with mock.patch.object(win, "grab", side_effect=lambda e: (20, 20, bytes(max(0, min(255, x + r.randrange(-20, 21))) for x in true))):
+            w, h, raw = win.average("x", 16, 0)
+        self.assertEqual((w, h, len(raw)), (20, 20, 1600))
+        self.assertLess(sum(abs(a - b) for a, b in zip(raw, true)) / 1600, 5)  # one alone is off by 10
+
+    def test_code_nothing_leads_to(self):
+        (self.tmp / "parts").mkdir()
+        (self.tmp / "patch.c").write_text("""
+/* old_note(); on("commented") */
+static int helper(int x) { return x; }
+static void lost(void) { if (on("dead")) helper(1); say("} not code {"); }
+static void my_sun(void) { (void)on("sun"); (void)on("both"); }
+static void other(void);
+static void other(void) { (void)on("both"); }
+static const struct { void *f; } table[] = {{my_sun}};
+static void install(void) { detour("+x", 0, "", 5, table[0].f, 0); }
+""")
+        (self.tmp / "parts/grass.c").write_text('static void g(void) { (void)on("grass"); }\nstatic void install_grass(void) { g(); }\n')
+        self.assertEqual(patch.unused(self.tmp), (["helper", "lost", "other"], ["dead"]))
+
+    def test_the_bundled_patches_have_no_lost_code(self):
+        for name, exe in patch.ready().items():
+            (self.tmp / "patch.c").write_text(patch.source({"exe": exe, "name": "x"}, name)[0], "utf-8")
+            self.assertEqual(patch.unused(self.tmp), ([], []))
+
+    def test_a_part_needs_its_own_install(self):
+        (self.tmp / "parts").mkdir()
+        (self.tmp / "patch.c").write_text("")
+        (self.tmp / "parts/sun.c").write_text("static void install(void) {}")
+        with self.assertRaisesRegex(Fail, "install_sun"):
+            patch.compile_patch(self.tmp, "x.dll", 64, {})
+
+    def test_all_shaders_at_once(self):
+        (self.tmp / "replace").mkdir()
+        for h in ("aa", "bb"):
+            (self.tmp / f"replace/{h}.cso").write_bytes(b"x")
+        self.assertEqual(lab.wishes(self.tmp, shaders=["all"])[0], ["r aa", "r bb"])
+        self.assertEqual(lab.wishes(self.tmp, shaders=["cc,aa"])[0], ["r cc", "r aa"])
+
+    def test_the_whole_package_is_flipped(self):
+        s = {"game": "g", "exe": "x.exe", "bits": 64, "timer": True, "set": {"sun": "2", "fog": "0"}, "spot": {"text": "lake"}}
+        seen = []
+        lab.folder("g").mkdir(parents=True)
+        (lab.folder("g") / "patch.c").write_text('on("sun") on("fog")')
+
+        def measure(s, where, dog, dll, items, side, seconds):
+            seen.append((s["set"], items, side))
+            return {"avg_fps": 100.0 + 20 * side, "low1_fps": 80.0, "low01_fps": 70.0, "hitches_per_min": 0, "trial": 1, "frames": 9, "seconds": 1, "p99_ms": 1, "worst_ms": 1, "cap": None}
+        with mock.patch.multiple(lab, state=lambda g: s, connect=lambda *a: None, build=lambda *a: (Path("p.dll"), "b"), _measure=measure), mock.patch.object(lab.win, "Watchdog"), mock.patch.object(lab.win, "in_front", return_value=False):
+            r = lab.prove("g", "pk", 3, 1, [], "", everything=True)
+        self.assertEqual(seen[0], ({}, ["p sun 0 2"], 0))
+        self.assertEqual(r["rows"][0]["verdict"], "better")
+
+    def test_unplugged_is_noticed(self):
+        with mock.patch.object(lab.win, "on_battery", return_value=True):
+            with self.assertRaisesRegex(Fail, "charger"):
+                lab._ready_to_test({"mains": True}, self.tmp)
+            self.assertFalse(lab._ready_to_test({"mains": False}, self.tmp))  # started on battery: a handheld
+
+    def test_two_pictures_a_side_say_how_much_is_noise(self):
+        shots = [self.tmp / x for x in ("a1.png", "a2.png", "b1.png", "b2.png")]
+        for p in shots:
+            win.png(p, 2, 2, bytes(16))
+        far = {("b1.png", "b2.png"): 0.4}
+        with mock.patch.object(look, "distance", side_effect=lambda a, b, h=None: (3.0, far.get((a.name, b.name), 0.3))):
+            self.assertEqual(look.compare(shots[:2], shots[2:], True)["verdict"], "same")
+
+    def test_a_reminder_comes_once(self):
+        cli("goal", str(self.game)) if self.game.exists() else None
+        with mock.patch.object(ledger, "STATUS", 600):
+            self.assertEqual(ledger._said_it(storage.home() / "cache/reminded", "x"), "x")
+            self.assertIsNone(ledger.due())
+
+
+class Install(Base):
+    def game_of(self, stamp=0x6A9047DE):
+        exe = self.game / "MetroExodus.exe"
+        fake_exe(exe, ["winmm.dll", "d3d12.dll"])
+        b = bytearray(exe.read_bytes())
+        b[0x48:0x4C] = stamp.to_bytes(4, "little")
+        exe.write_bytes(b)
+        return exe
+
+    def test_what_a_ready_patch_says(self):
+        for n in patch.ready():
+            a = ready.about(n)
+            self.assertTrue(a["proof"] and a["best"] and a["build"], n)
+            keys = re.findall(r"(?m)^(\w+)=0$", patch.source({"exe": a["game"], "name": "x"}, n)[1])
+            self.assertLessEqual(set(a["best"]), set(keys))
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_another_version_is_left_alone(self):
+        self.game_of(1)
+        code, _, err = cli("install", str(self.game))
+        self.assertEqual((code, "another version" in err), (1, True))
+        self.assertEqual(changes.history(), [])
+
+    def test_never_with_anticheat(self):
+        self.game_of()
+        (self.game / "EasyAntiCheat").mkdir()
+        (self.game / "EasyAntiCheat/settings.json").write_text("{}")
+        self.assertIn("Easy Anti-Cheat", cli("install", str(self.game))[2])
+        self.assertNotIn("FINISHED PATCH", cli("scan", str(self.game))[1])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_two_rounds_and_out_again(self):
+        try:
+            patch.compiler(64)
+        except Fail:
+            self.skipTest("no C compiler")
+        from tenx.recipes import metro_light as recipe
+        self.game_of()
+        self.assertIn("FINISHED PATCH", cli("scan", str(self.game))[1])
+        real = patch.cl  # a made-up DLL: a real one, fresh and unsigned, is now and then taken away by the PC's antivirus
+
+        def cl(folder, src, out, *a, **k):
+            real(folder, src, out, *a, **k)
+            (folder / out).write_bytes(b"MZ not a program")
+            return folder / out
+        fake = mock.patch.object(patch, "cl", cl)
+        fake.start()
+        self.addCleanup(fake.stop)
+        code, out, err = cli("install", str(self.game))
+        self.assertEqual(code, 0, err)
+        self.assertIn("ONE PART IS STILL MISSING", out)
+        ini = self.game / "metro-exodus.ini"
+        self.assertIn("light_half=0", ini.read_text())
+        ini.write_text(ini.read_text().replace("sun_shadow=2", "sun_shadow=1"))  # the user's own choice stays
+        with mock.patch.object(ready, "_originals", return_value=True), mock.patch.object(recipe, "make", return_value={h: b"DXBC" for h in recipe.HASHES}):
+            code, out, err = cli("install", str(self.game))
+        self.assertEqual((code, "MISSING" in out), (0, False), err)
+        self.assertIn("light_half=1", ini.read_text())
+        self.assertIn("sun_shadow=1", ini.read_text())
+        self.assertEqual(len([m for m in changes.history() if not m["undone"]]), 1)
+        cli("undo", "--all")
+        self.assertEqual([p.name for p in self.game.iterdir()], ["MetroExodus.exe"])
+
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_a_blocked_file_is_said_and_nothing_stays(self):
+        self.game_of()
+
+        def cl(folder, src, out, *a, **k):
+            (folder / out).write_bytes(b"MZ")
+            return folder / out
+        real = changes.apply
+
+        def taken(*a, **k):
+            m = real(*a, **k)
+            (self.game / "winmm.dll").unlink()
+            return m
+        with mock.patch.object(patch, "cl", cl), mock.patch.object(changes, "apply", taken):
+            code, _, err = cli("install", str(self.game))
+        self.assertEqual((code, "antivirus on this PC blocked" in err, "taken out of the game" in err), (1, True, True), err)
+        self.assertEqual([p.name for p in self.game.iterdir()], ["MetroExodus.exe"])
+        with mock.patch.object(patch, "cl", lambda folder, src, out, *a, **k: folder / out):
+            self.assertIn("antivirus", cli("install", str(self.game))[2])
 
 
 class Storage(Modded):

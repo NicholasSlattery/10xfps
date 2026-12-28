@@ -23,7 +23,7 @@ $bg=(Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\GameDVR')
 $plan=(powercfg /getactivescheme) -join ' '
 $os=Get-CimInstance Win32_OperatingSystem
 $top=@(Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 6 | ForEach-Object { [ordered]@{name=$_.ProcessName;mb=[math]::Round($_.WorkingSet64/1MB)} })
-$over=@(Get-Process | Where-Object { $_.ProcessName -match '^(RTSS|MSIAfterburner|Discord|Overwolf|GameBar|NVIDIA Overlay|NVIDIA Broadcast|Medal|obs64|wallpaper64|wallpaper32|iCUE|ArmouryCrate.*)$' } | Select-Object -ExpandProperty ProcessName -Unique)
+$over=@(Get-Process | Where-Object { $_.ProcessName -match '^(RTSS|MSIAfterburner|Discord|Overwolf|GameBar|NVIDIA Overlay|NVIDIA Broadcast|Medal|obs64|wallpaper64|wallpaper32|iCUE|ArmouryCrate.*|RazerCortex|NZXT CAM|SteelSeriesGG|AMDRSServ|LosslessScaling)$' } | Select-Object -ExpandProperty ProcessName -Unique)
 [ordered]@{cpu=$cpu.Name.Trim();cores=$cpu.NumberOfCores;threads=$cpu.NumberOfLogicalProcessors;gpus=$gpu;ram=$ram;hvci=($dg.SecurityServicesRunning -contains 2);battery=[bool]$bat;on_ac=(-not $bat -or $bat.BatteryStatus -ne 1);hags=$hags;game_mode=$gm;background_recording=$bg;plan=$plan;os=$os.Caption;build=$os.BuildNumber;free_ram_gb=[math]::Round($os.FreePhysicalMemory/1MB,1);top=$top;overlays=$over} | ConvertTo-Json -Depth 4 -Compress
 """
 NV = ["name", "memory.total", "memory.used", "driver_version", "pcie.link.width.current", "pcie.link.width.max",
@@ -60,6 +60,41 @@ def read() -> dict:
     hw["findings"] = findings(hw)
     hw["facts"] = sorted(facts(hw))
     return hw
+
+
+def _number(x: str) -> float:
+    try:
+        return float(x)
+    except (TypeError, ValueError):
+        return 0.0
+
+
+def preflight() -> list[dict]:
+    """What would make every number of the next hours wrong. Asked once, before the first start: found later, it costs a restart, and found by guessing
+    it costs the user's trust."""
+    hw = read()
+    out = [f for f in hw["findings"] if f["level"] == "fix"]
+    if shutil.which("nvidia-smi"):
+        q = ("enforced.power.limit", "power.max_limit", "utilization.encoder", "utilization.gpu")
+        row = _run(["nvidia-smi", f"--query-gpu={','.join(q)}", "--format=csv,noheader,nounits"], 20).splitlines()
+        v = dict(zip(q, (_number(x.strip()) for x in row[0].split(",")))) if row else {}
+        if v.get("utilization.encoder"):
+            out.append({"level": "ask", "what": f"Something is recording or streaming video right now (the card's encoder is {v['utilization.encoder']:.0f}% busy).",
+                        "do": "Ask once whether that can stay off while you measure. Believe the answer."})
+        if v.get("utilization.gpu", 0) > 15:
+            out.append({"level": "ask", "what": f"The graphics card is {v['utilization.gpu']:.0f}% busy before the game runs.", "do": "Task Manager, Processes, sort by GPU: ask the user to close what they do not need."})
+        if 0 < v.get("enforced.power.limit", 0) < 0.8 * v.get("power.max_limit", 0):
+            out.append({"level": "ask", "what": f"The card may use {v['enforced.power.limit']:.0f} of {v['power.max_limit']:.0f} W now. On a laptop the maker's own performance mode and the charger decide that.",
+                        "do": "Ask once which mode it is in. Whatever it is: it has to stay the same from the first number to the last."})
+    if hw.get("overlays"):
+        out.append({"level": "ask", "what": "Running beside the game: " + ", ".join(hw["overlays"]) + ".", "do": "Overlays hook the same functions as the lab. Ask whether they can stay closed while you work."})
+    return out
+
+
+def preflight_text(found: list[dict]) -> str:
+    L = ["Before the first start: " + ("all good, nothing to ask." if not found else "ask the user about these, all in one message, once:")]
+    L += [f"  - {f['what']}\n    {f['do']}" for f in found]
+    return "\n".join(L + (["Then drop it. A guess about their PC is never the reason for a bad number, and closing programs is never the plan: the plan is the game's code."] if found else []))
 
 
 def facts(hw: dict) -> set[str]:

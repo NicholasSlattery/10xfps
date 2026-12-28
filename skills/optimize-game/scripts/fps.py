@@ -13,7 +13,7 @@ if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
 from tenx import (Fail, __version__, bench, caps, changes, compact, crash, display, games, github, goal, gpu, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
-                  live, look, mods, patch, profile, scan, sensors, shader, storage, wiki, win)
+                  live, look, mods, patch, profile, ready, scan, sensors, shader, storage, wiki, win)
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -88,7 +88,13 @@ def do_scan(a):
     if s["cap_settings"]:
         L.append("  cap/v-sync  " + "; ".join(dict.fromkeys(f"{c['key']}={c['value']} ({Path(c['file']).name})" for c in s["cap_settings"][:6])))
     L += [f"  ! {w}" for w in s["warnings"]]
+    finished = ["", "FINISHED PATCH, measured, installed with one command:"] if (there := [] if s["anticheat"] else ready.fits(s["exe"])) else []
+    for x in there:
+        finished += [f"  {ME} install \"{a.game}\"   ({x['name']})", *(f"    {y}" for y in x["proof"])]
+    if finished and not found["games"]:
+        L += finished
     if found["games"]:
+        L += finished
         L += ["", "Notes on this game (read first: fps kb show <id>)"] + [f"  {n['id']}: {n['title']} ({', '.join([n['evidence'], n['origin'], *(x['origin'] + ' too' for x in n['hides'])])})" for n in found["games"]]
     if found["fixes"]:
         L += ["", "Known fixes that match"] + [show_fix(n) for n in found["fixes"]]
@@ -132,6 +138,21 @@ def do_wiki(a):
         g = {"name": a.game, "appid": None}
     w = wiki.look(g["name"], g.get("appid"))
     return w, f"{w['title'] or g['name']}\n" + wiki.describe(w)
+
+
+def do_install(a):
+    s = scan.scan(games.find(a.game))
+    r = ready.install(s, a.name)
+    L = [f"{r['name']} is in {s['name']}, with {', '.join(f'{k}={v}' for k, v in r['values'].items())}.", *(f"  {x}" for x in r["proof"])]
+    if r["missing"]:
+        L += [f"ONE PART IS STILL MISSING ({r['missing']}), so expect less than that number. It needs shaders made from your own copy of the game, and the first start hands them over:",
+              f"  1. start the game, wait for the main menu, close it\n  2. run this again: {ME} install \"{a.game}\""]
+    return r, "\n".join(L + [f"Its log, once the game runs: {r['log']}", f"Out again: {ME} undo {r['id']}"])
+
+
+def do_preflight(a):
+    found = hw.preflight()
+    return found, hw.preflight_text(found)
 
 
 def do_mods(a):
@@ -279,7 +300,8 @@ def do_launch(a):
              "  - set to " + ("; ".join(f"{r['w']}x{r['h']}" for r in s["resolution"][:2]) or "a resolution the scan could not read")
              + (f", really drawn at {drawn} and scaled up" if drawn else "; with DLSS, FSR or XeSS it draws smaller than that: say which size"),
              "  - in it now: " + (", ".join(m["name"] for m in installed(g["name"])) or "nothing of ours"),
-             "  - borderless window, not exclusive fullscreen: then pictures work, and clicking away does not stop the game. Ask the user to set it, if it is not",
+             *(["  - during tests the world may stand still or everything may flicker between two states: that is the test, not a crash and not a loading screen. Say so BEFORE it happens"] if lab.active(g["name"]) else []),
+             "  - borderless window, not exclusive fullscreen: then pictures work, and the game goes on when the user clicks away. Ask the user to set it, if it is not",
              "  - does it ask about safe mode? The answer is no: safe mode can reset the settings"]
         if lab.active(g["name"]) and (st := lab.state(g["name"])).get("spot"):
             L.append(f"  - the place to go to: {st['spot']['text']}")
@@ -418,7 +440,7 @@ def run_queue(name: str, arg: str, minutes: float, focus: bool) -> tuple[list, s
                 L += [f"X  {q['what']}: THE GAME CLOSED during it. " + ("Second time: it is out of the queue." if q["state"] != "waiting" else "It goes to the end of the queue."),
                       f"Where and why: {ME} crash \"{arg}\". " + lab.comeback(lab.state(name))]
                 break
-            if "STOPPED EARLY" in str(e) or "does not answer" in str(e) or "without the lab" in str(e):
+            if "NOT TESTED. The charger" in str(e) or "STOPPED EARLY" in str(e) or "does not answer" in str(e) or "without the lab" in str(e):
                 lab.mark(name, q["id"], state="waiting")
                 L.append(str(e))
                 break
@@ -428,6 +450,10 @@ def run_queue(name: str, arg: str, minutes: float, focus: bool) -> tuple[list, s
         except BaseException:
             lab.mark(name, q["id"], state="waiting")
             raise
+        if r["verdict"] == "not comparable":
+            lab.mark(name, q["id"], state="waiting")
+            L.append("STOPPED: " + next((x for x in r["notes"] if x.startswith("Side A ran at")), "not comparable"))
+            break
         if r["verdict"] == "never run":
             lab.mark(name, q["id"], state="waiting", ready=False, note="its code was never reached")
         else:
@@ -470,8 +496,8 @@ def do_lab(a):
         patch.allowed(s)
         if not lab.tested():
             do_lab(argparse.Namespace(what="selftest", api="d3d11", bits=64, warp=False))
-        r = lab.new(s, a.proxy, False if a.no_timer else None, a.ready)
-        return r, (f"The lab is in {name} (as {r['proxy']}.dll). Your code: {Path(r['folder']) / 'patch.c'}\nStart the game once and leave it open at the bad spot: {ME} launch \"{a.game}\"\n"
+        r = lab.new(s, a.proxy, False if a.no_timer else None, a.ready, not a.let_it_pause)
+        return r, (hw.preflight_text(hw.preflight()) + f"\n\nThe lab is in {name} (as {r['proxy']}.dll). Your code: {Path(r['folder']) / 'patch.c'}\nStart the game once and leave it open at the bad spot: {ME} launch \"{a.game}\"\nNot sure where it is slowest? Ride or walk through the level: {ME} lab tour \"{a.game}\"\n"
                    f"Then one idea after the other, without a restart:\n  {ME} lab try \"{a.game}\" \"what if X were free\" --free --flip my_key\n"
                    + ("Every graphics step gets a price as well: " + f"{ME} price \"{a.game}\" --gpu\n" if r["timer"] else "") + f"Out again: {ME} lab off \"{a.game}\"")
     if a.what == "try":
@@ -501,10 +527,13 @@ def do_lab(a):
     if a.what == "run":
         return run_queue(name, a.game, a.minutes, not a.background)
     if a.what == "spot":
-        r = lab.spot(name, a.text or "")
+        r = lab.spot(name, a.text or "", a.here)
         L = [f"The spot: {r['text']}" + (f" ({r['fps']} fps when saved)" if r["fps"] else "")]
-        L += [f"Now: {r['now_fps'] or '?'} fps. Open both pictures: is it the same place, the same view?"] if r["running"] and not a.text else []
+        L += [f"Now: {r['now_fps'] or '?'} fps. " + (f"The pictures are {'alike' if r['same'] else 'NOT ALIKE'} ({r['likeness']}; the same place gives 0.9 or more)." if "same" in r else "Open both pictures: is it the same place, the same view?")] if r["running"] and not a.text else []
         return r, "\n".join(L + [f"  {x}" for x in r["pictures"]] + ([f"No picture: {r['no_picture']}"] if r.get("no_picture") else []))
+    if a.what == "tour":
+        r = lab.tour(name, a.seconds, focus=not a.background)
+        return r, lab.describe_tour(r)
     if a.what == "ceiling":
         p = ledger.read(name)["prices"].get("gpu")
         if not p:
@@ -524,20 +553,25 @@ def do_lab(a):
         if not (a.trade or a.same_picture):
             raise Fail("Is the picture the same with it? `lab look` and your own eyes say so. Then: --same-picture, or --trade \"<what gets worse>\".")
         before = sorted(f"{x['name']} ({x['id'][:15]})" for x in installed(name) if x["name"] != "lab")
-        lab.prove(name, a.name, a.runs, a.seconds, before, a.scene, not a.background, lambda x: print(x, file=sys.stderr, flush=True), bool(a.trade) or any(m.get("trade") for m in installed(name)), **wish(a))
+        a.name = a.name or time.strftime("proof-%m%d-%H%M")
+        lab.prove(name, a.name, a.runs, a.seconds, before, a.scene or "", not a.background, lambda x: print(x, file=sys.stderr, flush=True), bool(a.trade) or any(m.get("trade") for m in installed(name)), a.everything, **wish(a))
         return do_bench(argparse.Namespace(what="compare", game=a.game, before=f"{a.name}-off", after=f"{a.name}-on"))
     if a.what == "look":
         r = lab.look(name, **wish(a))
         return r, f"Picture with the change: {r['verdict'].upper()}. {r['why']}\n  look yourself: {r['shots']['A'][0]}\n                 {r['shots']['B'][0]}\n  heatmap: {r['heatmap']}\n" + "\n".join(r["notes"])
     if a.what == "keep":
-        r = lab.to_patch(scan.scan(g), a.name, dict(x.split("=", 1) if "=" in x else (x, "1") for x in a.values))
+        r = lab.to_patch(scan.scan(g), a.name, dict(x.split("=", 1) if "=" in x else (x, "1") for x in a.values), a.shader)
         return r, (f"Built {r['dll']}, build {r['build']}. This is the patch on its own, without the lab.\n"
+                   + (f"Nothing calls {', '.join(r['unused'][:8])}. Forgotten in install()?\n" if r["unused"] else "") +
                    "Same picture? `lab look` says so, or it does not. If not, it is a trade: add --trade to `apply`.\n"
                    f"Install it: close the game, then\n  {ME} lab off \"{a.game}\"\n  {ME} apply \"{a.game}\" --name {a.name} --put \"{r['dll']}\" --put \"{r['ini']}\" --leaves {a.name}.log\n"
-                   f"Start the game once more: {a.name}.log must say it is active in build {r['build']}, and the frame rate must be the one `lab prove` found.")
+                   f"Start the game once more and go to the spot: {a.name}.log must say build {r['build']}, no NOT active, and \"on but not used yet: none\".")
     if a.what == "off":
         r = lab.off(name)
-        return r, "\n".join([f"The lab is out of {name}. Your code and all results stay in {lab.folder(name)}"] + [f"  left: {x}" for x in r["left"]])
+        still = [f"  {m['name']} ({m['id']})" + (f", a trade: {m['trade']}" if m.get("trade") else "") for m in installed(name)]
+        return r, "\n".join([f"The lab is out of {name}. Your code and all results stay in {lab.folder(name)}"] + [f"  left: {x}" for x in r["left"]]
+                             + (["Still changed in this game. Was one of these only for testing (a window mode, a frame cap)? Then `fps undo` it now:"] + still if still else [])
+                             + ["Settings you changed inside the game or in its files by hand are not in this list: put those back too."])
     r = lab.status(name)
     L = [f"Installed: {'yes' if r['installed'] else 'no'}. Game: {'running' if r['running'] else 'not running'}" + (f", lab inside, {r['fps'] or '?'} fps, build {r['build']}." if r["lab_inside"] else "."),
          f"Your code: {r['patch']}", f"{r['tries']} tries so far. Held: " + (", ".join(f"{k}={v}" for k, v in r["set"].items()) or "nothing")]
@@ -877,6 +911,10 @@ def main(argv=None) -> int:
     x.add_argument("after")
     c = cmd("wiki", do_wiki, "ask PCGamingWiki: built-in benchmark, frame cap, how to lift it and what breaks")
     c.add_argument("game")
+    c = cmd("install", do_install, "put a finished, measured patch into the game: one command, with undo. Now for: " + ", ".join(patch.ready().values()))
+    c.add_argument("game")
+    c.add_argument("--name", help="which one, if there are several")
+    cmd("preflight", do_preflight, "what to ask the user once before the first start: charger, recording, overlays, memory")
     c = cmd("mods", do_mods, "mods and bug fixes other people already made for this game, each judged")
     c.add_argument("game")
     c = cmd("look", do_look, "does it still look the same? Butteraugli on screenshots")
@@ -904,13 +942,14 @@ def main(argv=None) -> int:
                        ("look", "does the picture change? same spot, on and off, judged by Butteraugli"), ("set", "hold keys at a value while playing, or a value in memory during every test; without any: what is held"),
                        ("add", "put an idea in the queue, tested in the order of what it could give"), ("queue", "the ideas that wait, the most promising first"),
                        ("run", "test everything in the queue, one after the other; goes on where it stopped after a crash"), ("drop", "take an idea out of the queue, with a reason"),
-                       ("spot", "save the place where everything is measured, or compare with it after a restart"), ("ceiling", "leave out the dearest graphics steps all at once: a wall for these steps, never a reason to stop"),
+                       ("spot", "save the place where everything is measured, or compare with it after a restart"), ("tour", "ride or walk through the level: where is it slowest, and what is dear there"), ("ceiling", "leave out the dearest graphics steps all at once: a wall for these steps, never a reason to stop"),
                        ("prove", "three runs with it and three without, in turns, in one start of the game: the proof"), ("keep", "make the lab's code a patch of its own"), ("status", "is it in, does it answer, what happened last"), ("off", "take the lab out of the game")):
         x = b.add_parser(name, parents=[common], help=text, description=text)
         x.add_argument("game")
         if name == "new":
             x.add_argument("--proxy", help="which DLL to stand in for")
             x.add_argument("--ready", metavar="PATCH", help="start from a finished patch: " + ", ".join(patch.ready()))
+            x.add_argument("--let-it-pause", action="store_true", help="do not keep the game running while another window is in front (only if keeping it running makes trouble)")
             x.add_argument("--no-timer", action="store_true", help="without the stopwatch for graphics steps")
         if name == "add":
             x.add_argument("--worth", type=float, metavar="PERCENT", help="what it could give; without it, taken from the step's price")
@@ -921,10 +960,13 @@ def main(argv=None) -> int:
             x.add_argument("--why", required=True)
         if name == "run":
             x.add_argument("--minutes", type=float, default=9, help="stop after about this long; run it again to go on")
-        if name in ("run", "ceiling"):
+        if name == "tour":
+            x.add_argument("--seconds", type=float, default=60)
+        if name in ("run", "ceiling", "tour"):
             x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
         if name == "spot":
             x.add_argument("text", nargs="?", help="which save, where to go, where to stand and look")
+            x.add_argument("--here", action="store_true", help="yes, this is the saved place: take today's picture and speed as the usual ones")
         if name == "set":
             x.add_argument("--reset", action="store_true", help="let go of everything that is held")
         if name in ("try", "add"):
@@ -937,8 +979,9 @@ def main(argv=None) -> int:
             x.add_argument("--whole", action="store_true", help="with --free --flip: this key leaves out the entire graphics step, not a part of it")
             x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
         if name == "prove":
-            x.add_argument("--name", required=True, help="the runs are saved as <name>-off and <name>-on")
-            x.add_argument("--scene", required=True, help="the exact spot; stand still there")
+            x.add_argument("--name", help="the runs are saved as <name>-off and <name>-on")
+            x.add_argument("--scene", help="the exact spot; without it, the saved one, and the picture must fit it")
+            x.add_argument("--everything", action="store_true", help="all keys that are held against none of them: the number for the whole package")
             x.add_argument("--runs", type=int, default=3)
             x.add_argument("--seconds", type=float, default=30, help="per run")
             x.add_argument("--same-picture", action="store_true", help="checked with `lab look`")
@@ -949,11 +992,12 @@ def main(argv=None) -> int:
             x.add_argument("--mem", action="append", default=[], metavar="0xADDR:f=1,0.5", help="a value in memory (f, i, d, b)")
             x.add_argument("--code", action="append", default=[], metavar="0xADDR=C3", help="other bytes over a function's start; C3 returns at once")
             x.add_argument("--skip", action="append", default=[], metavar="STEP", help="leave out graphics steps: shader hash, part of the name, or 4096x4096")
-            x.add_argument("--shader", action="append", default=[], metavar="HASH", help="your version of a shader, built with `shader build`")
+            x.add_argument("--shader", action="append", default=[], metavar="HASH", help="your version of a shader, built with `shader build`; several with commas, or `all`")
         if name in ("set", "keep"):
             x.add_argument("values", nargs="*", metavar="KEY=VALUE")
         if name == "keep":
             x.add_argument("--name", required=True)
+            x.add_argument("--shader", action="append", default=[], metavar="HASH", help="changed shaders that go into the patch; `all` = everything in the replace folder")
     x = b.add_parser("selftest", parents=[common], help="does the lab work on this PC? tries it on two pretend games")
     x.add_argument("--api", default="d3d11", choices=["d3d11", "d3d9", "d3d9ex", "gl"])
     x.add_argument("--bits", type=int, default=64, choices=[64, 32])

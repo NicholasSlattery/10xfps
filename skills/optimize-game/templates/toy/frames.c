@@ -1,5 +1,6 @@
-/* A pretend game with a real picture, to test the lab on: frames.exe d3d11|d3d9|d3d9ex|gl|none [seconds] [crash]
- * Each frame: heavy() for `quality` ms, called through work(), then a picture. With "none" nothing is shown, as in a Vulkan game. */
+/* A pretend game with a real picture, to test the lab on: frames.exe d3d11|d3d9|d3d9ex|gl|none [seconds] [crash|polite]
+ * Each frame: heavy() for `quality` ms, called through work(), then a picture. With "none" nothing is shown, as in a Vulkan game.
+ * "polite" is a game that nearly stops while another window is in front, and is never in front itself. */
 #define WIN32_LEAN_AND_MEAN
 #define COBJMACROS
 #include <windows.h>
@@ -43,6 +44,14 @@ static LONG WINAPI crash_file(EXCEPTION_POINTERS *e) { /* as games do it */
     return EXCEPTION_EXECUTE_HANDLER;
 }
 
+static int resting; static WNDPROC plain_proc;
+static LRESULT CALLBACK polite_window(HWND w, UINT m, WPARAM a, LPARAM b) { if (m == WM_ACTIVATEAPP) resting = !a; return CallWindowProcA(plain_proc, w, m, a, b); }
+static void polite(HWND w) { /* told once, after four seconds, that it lost the front */
+    static int n; static DWORD t0;
+    if (!n++) { plain_proc = (WNDPROC)GetWindowLongPtrA(w, GWLP_WNDPROC); SetWindowLongPtrA(w, GWLP_WNDPROC, (LONG_PTR)polite_window); t0 = timeGetTime(); }
+    if (t0 && timeGetTime() - t0 > 4000) { t0 = 0; SendMessageA(w, WM_ACTIVATEAPP, FALSE, 0); }
+    if (resting || GetForegroundWindow() != w) Sleep(100);
+}
 static HWND window(void) { return CreateWindowA("STATIC", "frames toy", WS_POPUP | WS_VISIBLE, 40, 40, 320, 200, NULL, NULL, NULL, NULL); }
 
 int main(int argc, char **argv) {
@@ -69,10 +78,13 @@ int main(int argc, char **argv) {
         SetPixelFormat(dc, ChoosePixelFormat(dc, &p), &p); use(dc, make(dc));
         if ((every = (void *)((PROC(WINAPI *)(LPCSTR))(void *)GetProcAddress(g, "wglGetProcAddress"))("wglSwapIntervalEXT"))) every(0);
     }
+    int shy = argc > 3 && !strcmp(argv[3], "polite");
+    if (shy) SetWindowLongPtrA(w, GWL_EXSTYLE, WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW);
     for (int n = 0; timeGetTime() - t0 < end; n++) {
         float c[4] = {(n % 100) / 100.f, 0.4f, 0.2f, 1};
         while (PeekMessageA(&m, NULL, 0, 0, PM_REMOVE)) { if (m.message == WM_QUIT) return 0; DispatchMessageA(&m); }
         if (!IsWindow(w)) return 0;
+        if (shy) polite(w);
         ((Work)(void *)work)(heavy);
         if (sc) { ID3D11DeviceContext_OMSetRenderTargets(ctx, 1, &rtv, NULL); ID3D11DeviceContext_ClearRenderTargetView(ctx, rtv, c); OK(IDXGISwapChain_Present(sc, 0, 0)); }
         else if (d9) { IDirect3DDevice9_Clear(d9, 0, NULL, D3DCLEAR_TARGET, D3DCOLOR_XRGB(n % 255, 90, 40), 1, 0); if (api[4]) OK(IDirect3DDevice9Ex_PresentEx((IDirect3DDevice9Ex *)d9, NULL, NULL, NULL, NULL, 0)); else OK(IDirect3DDevice9_Present(d9, NULL, NULL, NULL, NULL)); }

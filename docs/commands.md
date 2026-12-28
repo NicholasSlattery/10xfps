@@ -7,11 +7,14 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | | |
 |---|---|
 | `games` `scan` `hw` | what is installed, what it is made of, what your PC is doing wrong |
+| `install` | puts a finished, measured patch into a game: one command, with undo. So far for Metro Exodus Enhanced Edition |
+| `preflight` | what to ask you once before the first start: charger, recording, overlays, free memory |
 | `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
 | `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books |
 | `hunt` | where could the one broken thing sit? One thread that does everything, an old library, a lock, a wait |
 | `lab new / try / look / prove / keep / off` | ideas inside the running game: flip a patch, a value, a shader or a whole graphics step on and off, and see what it gives |
 | `lab add / queue / run / drop` | a list of ideas, the most promising tested first, risky ones last; goes on where it stopped after a crash |
+| `lab tour` | writes along while you ride or walk through a level: where is it slowest, and what costs the most there |
 | `lab spot` `lab set` `lab ceiling` | save the place where everything is measured; hold a value, such as the game's clock; leave out the dearest graphics steps all at once |
 | `price` `tried` | what every step of a frame costs in milliseconds, and what was tried on it |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |

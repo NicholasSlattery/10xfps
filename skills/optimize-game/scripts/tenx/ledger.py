@@ -389,8 +389,13 @@ def winner(b: dict) -> str | None:
     logs = [p for base, patterns, _ in m["leaves"] for x in patterns for p in Path(base).glob(x) if p.stat().st_mtime > m["t"] / 1e9]
     if not logs:
         return f"{m['name']} is installed, but the game has not run with it once. Start it, look, and read its log: only then does the user have it."
-    if any("NOT active" in p.read_text("utf-8", "replace") for p in logs):
+    texts = [p.read_text("utf-8", "replace") for p in logs]
+    if any("NOT active" in t for t in texts):
         return f"{m['name']} runs, but its log says NOT active for a part of it. Fix that, or take the part out."
+    calls = [x.rsplit(":", 1)[1].strip() for t in texts for x in t.splitlines() if x.startswith("used so far:")]
+    if calls and calls[-1] != "none":
+        return (f"{m['name']} runs, but these keys are on and nothing has asked for them yet: {calls[-1]}. Play until the place where they count. Still so? Then that code is not wired up in the finished patch, "
+                "and the user does not have what you measured.")
     return None
 
 
@@ -515,6 +520,9 @@ def status(game: str, suspect: str = "", next_: str = "") -> str:
 def due() -> str | None:
     """Is it time to tell the user something?"""
     newest = None
+    nagged = home() / "cache" / "reminded"
+    if nagged.is_file() and time.time() - nagged.stat().st_mtime < STATUS:
+        return None  # once is a reminder, after every command it is noise that gets filtered out
     for p in (home() / "runs").glob("*/ledger/book.json"):
         try:
             b = json.loads(p.read_text("utf-8"))
@@ -522,15 +530,24 @@ def due() -> str | None:
             continue
         if b.get("goal") and not b.get("stopped") and (newest is None or b.get("touched", 0) > newest.get("touched", 0)):
             newest = b
-    now = time.time()
+    now, text = time.time(), ""
     if (newest and not newest["goal"].get("careful") and not newest["tries"] and FIRST < now - newest["goal"]["since"] < 14400 and now - newest.get("touched", 0) < 1800
             and now - newest.get("said", 0) <= STATUS):
-        return (f"FIRST IDEA OVERDUE: {(now - newest['goal']['since']) / 60:.0f} minutes since the goal, and nothing was tried in the running game. Stop preparing. The crudest test you have, now: "
+        text = (f"FIRST IDEA OVERDUE: {(now - newest['goal']['since']) / 60:.0f} minutes since the goal, and nothing was tried in the running game. Stop preparing. The crudest test you have, now: "
                 "`fps lab try` with --skip, --mem or --code.")
+    if text:
+        return _said_it(nagged, text)
     if newest and now - newest.get("touched", 0) < 1800 and now - newest.get("said", 0) > STATUS:
-        return (f"STATUS DUE: the user has heard nothing for {(now - newest['said']) / 60:.0f} minutes. Run `fps status \"{newest['game']}\" --suspect \"...\" --next \"...\"` "
-                "and send them that line, now.")
+        text = (f"STATUS DUE: no status line for {(now - newest['said']) / 60:.0f} minutes. Run `fps status \"{newest['game']}\" --suspect \"...\" --next \"...\"` "
+                "and send them that line, now. Said something to them just now? Run it all the same: it notes the time.")
+        return _said_it(nagged, text)
     return None
+
+
+def _said_it(mark: Path, text: str) -> str:
+    mark.parent.mkdir(parents=True, exist_ok=True)
+    mark.write_text(text, "utf-8")
+    return text
 
 
 # --- the report ------------------------------------------------------------------------------------------------------

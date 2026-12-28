@@ -32,15 +32,19 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
 4. **You will go quiet.** The user sees their game open and close and does not know why. Send `fps status` at least every 10 minutes.
    When they write, **answer first**, then go on. Never start the game over an unanswered message.
 
+**When the user tells you what they want, that is the plan.** "Check the strongest bundle and save it" means that, now, not two more experiments. Say what you wait for before they
+have to ask ("the opening ride plays once, about 4 minutes, nothing for you to do"). Something they told you once (recording is off, the charger is in) is settled: do not ask or test it again.
+
 ## The loop
 
 1. **Look.** `fps scan "<game>"`, `fps hw`, `fps wiki "<game>"` (built-in benchmark? frame cap? what breaks above it?), `fps mods "<game>"`
    (what did others already fix?). A note on this game is listed? Read it first: `fps kb show <id>`. With network, `fps kb sync` before that.
+   **The scan says FINISHED PATCH?** Somebody did the work already. Tell the user what it gave, on which PC, and offer `fps install "<game>"`. If that is all they wanted, you are done.
 2. **Ask once, all together, only what the user has not said.** Where does it feel worst? ("Everywhere" means the busiest scene.) Capped: is
-   that on purpose? Multiplayer and no anti-cheat found: do you play it online?
+   that on purpose? Multiplayer and no anti-cheat found: do you play it online? `fps preflight "<game>"` lists the rest: charger, recording, overlays, free memory. Once, now, not in the middle.
 3. **Set the goal.** `fps goal "<game>" --complaint "<their words>"` writes the brief. Work from it, do not soften it. Without a goal, nothing
    can be measured or changed. Why it is worded that way: `references/delusional-goals.md`.
-4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once **in a borderless window**, save the place (`fps lab spot`), and record the baseline (*Measuring*).
+4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once **in a borderless window**, ride through the level once (`fps lab tour`: where is it slowest, and what is dear there?), save the worst place (`fps lab spot`), and record the baseline (*Measuring*).
 5. **Known fixes, they are cheap.** Machine, notes, mods. One at a time, each measured. What needs a restart: as few as possible.
 6. **Hunt.** `fps profile` over the bad spot, then `fps hunt`: one thread that does everything, an old library, a lock, a wait. Somebody may have replaced it already
    (`fps mods`, `fps radar --discover`, search for the library's name). Nobody did? Then you do.
@@ -50,8 +54,9 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
 9. **Prove** each winner with `fps lab prove`, put it in the books with `fps tried`. Then price and hunt again, and start new helpers with the new list: the order has changed.
 10. `fps quit-check`. Not passed? Back to 6. Out of ideas on a step? Read its shader or its code, look how other engines do that
    very step, search for "<engine> <pass name> optimization", `fps radar --discover`. Then try the kind of cure you find least likely.
-11. **Give it to the user.** Drop changes one by one, keep the smallest set that holds the win. `fps lab keep`, `fps lab off`, `fps apply`, start the game once with it, read its log.
-   A winner that was built but never ran is not a result, and `fps report` refuses it.
+11. **Give it to the user.** Hold the set with `fps lab set`, prove it whole with `fps lab prove --everything`. `fps lab keep` (changed shaders go in too), `fps lab off`, `fps apply`, start the game once with it, read its log.
+   A winner that was built but never ran is not a result, and `fps report` refuses it. The log must say `used so far` for every key: `on but not used yet` is a part that does nothing.
+   Then put back what you changed for measuring: caps, window mode, power mode. `fps lab off` lists it.
 12. **Then the trades** (*Trades*), then `fps compact` (disk space, estimate first), then `fps report` and the note (*Remembering*).
 
 Steps 1 to 3 only read: do them without asking. Before the first change to the game's files, say in one or two sentences what you
@@ -65,13 +70,15 @@ Not with anti-cheat, ever. For everything else this is how you work. Full guide:
 fps lab new "<game>"                       # tests itself on pretend games first, then goes in; undo: fps lab off
 fps launch "<game>" --told "..."           # once. The user goes to the bad spot and stands still. It stays open.
 fps price "<game>" --gpu                   # every graphics step in ms (64-bit Direct3D 12)
+fps lab tour "<game>"                                                                    # while the user rides or walks: the slowest parts, with pictures
 fps lab spot "<game>" "<which save, where to go, where to look>"                          # the way back after a crash
 fps lab try "<game>" "shadows for free" --skip 4096x4096 --step "4096x4096"              # what is it worth at most?
 fps lab try "<game>" "shadows in turns" --flip turns --cure reuse --step "4096x4096"     # your code, in patch.c
 fps lab add "<game>" "own shadow filter" --flip mine --cure replace --step "4096x4096"   # or into the queue; --worth, --by, --risky
 fps lab run "<game>"                                                                     # tests the queue, most promising first
 fps lab look "<game>" --flip turns                                                       # same picture?
-fps lab prove "<game>" --name turns --flip turns --scene "<the spot>" --same-picture     # 3 runs a side, same start
+fps lab prove "<game>" --name turns --flip turns --same-picture                          # 3 runs a side, same start, at the saved spot
+fps lab prove "<game>" --everything --same-picture                                       # the whole package against the untouched game
 fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns-on
 ```
 
@@ -84,11 +91,15 @@ fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns
   `fps lab ceiling`, which leaves out the 8 dearest graphics steps together: a low number there means *hunt on the other side*, not *stop*.
 - **A gain is not a cure.** 2% off a step that costs a quarter of the frame leaves the step open. A proof of four changes together belongs to the four together.
 - **The game crashed?** One idea is lost, not the list. `fps crash`, start again, go to the saved spot, `fps lab run`. What crashed goes to the end; the second time it is out.
+- **The build names code that nothing calls?** Then it was never tested, whatever the verdict said. Wire it up or delete it.
+- **Several people or helpers write code?** One file each: `parts/<name>.c` with its own `install_<name>()`. Nobody has to merge anything into `patch.c`.
+- **The game may lie behind other windows.** The lab keeps it running at full speed there, so the user can use their PC for light things. Never leave it paused and call that a measurement.
 - **Hold the world still** if it moves the numbers: `fps lab set "<game>" 0x...:f=0.001` holds the game's clock during every test. `--reset` lets go of everything.
 - **Two levels of proof.** `lab try` is for exploring: quick, and good enough to drop an idea or go on with it. Only `lab prove` or
   `bench compare` counts as a win and goes into a note or to the user as a number.
 - **One verdict is not the end of a step.** "No difference" ends that cure, not the step. A different *kind* of cure is the next try.
-- `NEVER RUN`, `NOT TESTED`, `TOO NOISY` say nothing about the idea. Fix the test. `STOPPED EARLY` names the reason: the user clicked away,
+- `NEVER RUN`, `NOT TESTED`, `TOO NOISY`, `NOT COMPARABLE` say nothing about the idea. Fix the test. `NOT COMPARABLE` means the unchanged game runs at another speed than before, or this is
+  another place: the charger, a recording, the time of day, a value still held. Find that first; every number until then is worthless. It is the right place and the new speed is real? `fps lab spot --here`. `STOPPED EARLY` names the reason: the user clicked away,
   the game asks something, it crashed (`fps crash "<game>"` says where, and if it was your patch).
 - Need an address or a value? `fps live --settings r_` lists the hidden settings in the exe, `--names "*shadow*"` the developers' own names if the game shipped its `.pdb`,
   `--text "r_shadow"` finds a setting's name, its code and its values; `--find 1.5` then `--again` finds a value
@@ -115,7 +126,8 @@ Rewriting a whole system, replacing a renderer's pass or moving the game to a re
 until one of the two bold kinds was tried on them. Being big is no reason against an idea. Being unmeasured is.
 
 **Helpers** (if your user allows subagents): give each one question and the price list, and ask for bold answers: "replace this step altogether", "why is this on one thread?".
-Only you drive the game; their ideas go into the queue the moment they arrive. A new round after every proven win. More: `references/delusional-goals.md`.
+Only you drive the game; their ideas go into the queue the moment they arrive. Each helper has a folder, writes `first.md` within 10 minutes, code to disk as it goes and `result.md` at the end; you
+read only `result.md`. One stops halfway? The next one gets the same folder. A new round after every proven win. More: `references/delusional-goals.md`.
 
 ## Where to look
 
@@ -215,7 +227,8 @@ calls different is a trade too.
    whose stars, watchers and downloads do not add up. `suspicious` means stop. `unproven` means tell the user why and let them decide. No sites that rehost
    tools, no "optimizer" suites, no `irm ... | iex`.
 3. **Never lower the PC's security for frames**: antivirus exclusions, memory integrity, driver signing, Windows Update.
-   Explain the trade if asked. It is the user's to make.
+   Explain the trade if asked. It is the user's to make. The antivirus blocked a patch you built? It guesses, and it may. Say so, show the source, offer the way to report a false alarm.
+   Do not rebuild or reword the code until it slips through.
 4. **System-wide changes** (registry, services, BIOS, driver settings, overclocking) are advice for the user, with the
    way back. Do not make them yourself.
 5. **The picture is part of the deal.** Say which changes alter the image. Generated frames and a lower resolution are

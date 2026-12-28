@@ -23,6 +23,8 @@ CURES = {"reuse": "keep last frame's result and refresh parts of it in turns", "
          "no-wait": "take out the lock, the sleep or the wait for the other side"}
 BOLD = ("replace", "parallel")  # not a trim: the step is done in another way. UnhobbleX is both
 EARLY, SURE, FLOOR = 5.0, 3.0, 0.005  # when to stop early, when to believe it, and what no flip can tell from nothing
+SAME_PLACE = 0.8  # win.alike: 53 real pictures of one game gave 0.9 to 1.0 for the same spot, and mostly under 0.75 for another
+DRIFT = 0.2  # side A this far from what the last tests here had: something else changed, not your key
 KEYS = r'(?:on|amount|detour|patch|setting)\("([^"+]+)"'
 
 
@@ -64,23 +66,24 @@ def active(game: str) -> dict | None:
 
 # --- making it -------------------------------------------------------------------------------------------------------
 
-def _loader(where: Path, scan: dict, proxy: str, bits: int, timer: bool) -> Path:
+def _loader(where: Path, scan: dict, proxy: str, bits: int, timer: bool, behind: bool = True) -> Path:
     """Everything in `where` that the loader needs, built. Returns its DLL."""
     where.mkdir(parents=True, exist_ok=True)
     patch.forward(where, proxy, bits)
-    shutil.copyfile(patch.TEMPLATES / "tenx.h", where / "tenx.h")
+    for x in ("tenx.h", "behind.h"):
+        shutil.copyfile(patch.TEMPLATES / x, where / x)
     text = (patch.TEMPLATES / "lab.c").read_text("utf-8").replace("@GAME@", scan["name"]).replace("@PROXY@", proxy)
     (where / "lab.c").write_text(text, "utf-8")
     if timer:
         (where / "gpu-timer.c").write_text(patch.timer_source(scan, proxy, "tenx-lab"), "utf-8")
     patch.write_ini(where / "loader.ini", patch.timer_ini(where))
-    patch.write_ini(where / "tenx-lab.ini", f"; the 10xfps lab. Everything else is in this folder:\n[lab]\nfolder={patch.plain(where)}\n")
-    b = patch.fingerprint(where / "lab.c", where / "tenx.h", where / "gpu-timer.c")
+    patch.write_ini(where / "tenx-lab.ini", f"; the 10xfps lab. Everything else is in this folder:\n[lab]\nfolder={patch.plain(where)}\n; 1 = keep the game at full speed while another window is in front\nbehind={int(behind)}\n")
+    b = patch.fingerprint(where / "lab.c", where / "tenx.h", where / "behind.h", where / "gpu-timer.c")
     more = {"TENX_TIMER": ""} if timer else {}
     return patch.cl(where, "lab.c", f"{proxy}.dll", bits, {"TENX_NAME": '"tenx-lab"', "TENX_BUILD": f'"{b}"', "TENX_LAB": "", **more})
 
 
-def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finished: str | None = None) -> dict:
+def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finished: str | None = None, behind: bool = True) -> dict:
     patch.allowed(scan)
     game, where = scan["name"], folder(scan["name"])
     if active(game):
@@ -91,17 +94,19 @@ def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finishe
     proxy, bits = patch.stand_in(scan, proxy)
     if timer is None:
         timer = bits == 64 and "d3d12" in [*scan.get("apis", []), *scan.get("apis_possible", [])]
-    dll = _loader(where, scan, proxy, bits, timer)
+    dll = _loader(where, scan, proxy, bits, timer, behind)
     mine = where / "patch.c"
-    if finished or not mine.is_file():
+    kept = mine.is_file() and not finished
+    if not kept:
         if mine.is_file():
             shutil.copyfile(mine, where / f"patch-before-{time.strftime('%Y%m%d-%H%M%S')}.c")
         mine.write_text(text, "utf-8")
         patch.write_ini(where / "patch.ini", ini)
     old = json.loads((where / "state.json").read_text("utf-8")) if (where / "state.json").is_file() else {}
-    s = {"game": game, "exe": Path(scan["exe"]).name, "bits": bits, "proxy": proxy, "timer": timer, "tries": old.get("tries", []), "set": {}, "change": None,
+    s = {"game": game, "exe": Path(scan["exe"]).name, "bits": bits, "proxy": proxy, "timer": timer, "tries": old.get("tries", []), "set": {}, "change": None, "mains": not win.on_battery(),
          **{k: old[k] for k in ("queue", "spot", "ceiling") if k in old}}
-    push(where, 0, [], None, {})
+    # Your own patch.c from last time goes in from the first moment: some of its keys only count while the game starts.
+    push(where, 0, [], build(where, bits)[0] if kept else None, {})
     m = changes.apply(scan, "lab", [str(dll), str(where / "tenx-lab.ini")], [])
     s["change"] = m["id"]
     keep(game, s)
@@ -110,10 +115,10 @@ def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finishe
 
 def build(where: Path, bits: int) -> tuple[Path, str]:
     """The newest build of patch.c. Every build has its own name, because the game keeps the old one open."""
-    b = patch.fingerprint(where / "patch.c", where / "tenx.h")
+    b = patch.fingerprint(*patch.files(where), where / "tenx.h")
     dll = where / f"patch-{b}.dll"
     if not dll.is_file():
-        patch.cl(where, "patch.c", dll.name, bits, {"TENX_NAME": '"patch"', "TENX_BUILD": f'"{b}"', "TENX_LAB": ""})
+        patch.compile_patch(where, dll.name, bits, {"TENX_NAME": '"patch"', "TENX_BUILD": f'"{b}"', "TENX_LAB": ""})
         for x in sorted(where.glob("patch-*.dll"), key=lambda p: p.stat().st_mtime)[:-3]:
             try:
                 x.unlink()
@@ -122,8 +127,30 @@ def build(where: Path, bits: int) -> tuple[Path, str]:
     return dll, b
 
 
+def source(where: Path) -> str:
+    return "\n".join(p.read_text("utf-8", "replace") for p in patch.files(where))
+
+
+def _told(where: Path) -> list[str]:
+    """The keys the loader was told about last time."""
+    if not (where / "lab.ini").is_file():
+        return []
+    out, part = [], ""
+    for x in (where / "lab.ini").read_text("utf-8-sig", "replace").splitlines():
+        if x.startswith("["):
+            part = x.strip()
+        elif part == "[patches]" and "=" in x:
+            out.append(x.split("=", 1)[0])
+        elif part == "[flip]" and x.partition("=")[2].startswith("p "):
+            out.append(x.split()[1])
+    return list(dict.fromkeys(out))
+
+
 def push(where: Path, number: int, items: list[str], dll: Path | None, values: dict, hold: int = -1, every: int = 32, settle: int = 8, record: int = 0) -> None:
     """Tell the loader what to do. Written in one go, so it never reads half a file."""
+    # A key keeps its last value in the game until it is told another one. What the last test switched on and nobody names now goes off again.
+    named = {*values, *(x.split()[1] for x in items if x.startswith("p "))}
+    values = {**{k: "0" for k in _told(where) if k not in named}, **values}
     text = f"[lab]\nid={number}\npatch={patch.plain(dll) if dll else ''}\nevery={every}\nsettle={settle}\nhold={hold}\nrecord={record}\n[patches]\n"
     text += "".join(f"{k}={v}\n" for k, v in values.items()) + "[flip]\n" + "".join(f"{i + 1}={x}\n" for i, x in enumerate(items))
     tmp = where / "lab.tmp"
@@ -207,7 +234,7 @@ def _wait(where: Path, dog: win.Watchdog, test, seconds: float, why: str):
 def wishes(where: Path, flips=(), mem=(), code=(), skip=(), shaders=()) -> tuple[list[str], int, list[str]]:
     """The command line's wishes in the loader's words, the number of sides, and the keys that need the patch."""
     out, sides, keys = [], 2, []
-    src = (where / "patch.c").read_text("utf-8", "replace") if flips else ""
+    src = source(where) if flips else ""
     for x in flips:
         k, _, v = x.partition("=")
         if f'"{k}"' not in src:
@@ -230,6 +257,8 @@ def wishes(where: Path, flips=(), mem=(), code=(), skip=(), shaders=()) -> tuple
         out.append(f"c {m[1]} - {m[2]}")
     if len(skip) > 8:
         raise Fail("At most 8 steps can be left out at once.")
+    mine = sorted(p.stem for p in (where / "replace").glob("*.cso"))
+    shaders = list(dict.fromkeys(h for x in shaders for h in (mine if x == "all" else x.split(",")) if h))
     out += ["s " + re.sub(r"^(draw into|compute) ", "", x).replace(" ", "") for x in skip] + [f"r {x}" for x in shaders]
     if not out:
         raise Fail("Nothing to flip: give --flip key, --mem, --code, --skip or --shader.")
@@ -243,6 +272,43 @@ def holds(s: dict) -> list[str]:
     return [f"m {at} {v}" for at, v in s.get("hold", {}).items()]
 
 
+def _held_as(s: dict) -> str:
+    return json.dumps([s["set"], s.get("hold", {})], sort_keys=True)
+
+
+def drifted(s: dict, fps: float) -> str:
+    """Side A is the game as the last tests here saw it. If it suddenly runs at another speed, a verdict says nothing about the idea."""
+    before = s.get("base", {}).get(_held_as(s), [])
+    usual = st.median(before[-3:]) if before else 0
+    if not usual or abs(fps / usual - 1) <= DRIFT:
+        return ""
+    return (f"Side A ran at {fps:g} fps, the last tests here had {usual:g} with the same things held. Something else changed: another place, a menu or a loading screen, heat, the charger, a window "
+            f"over the game, a key that stayed on. Find out what. If this is the right place and the new speed is real: fps lab spot \"{s['game']}\" --here")
+
+
+def _usual(s: dict, fps: float) -> None:
+    s.setdefault("base", {}).setdefault(_held_as(s), []).append(fps)
+    s["base"] = {k: v[-5:] for k, v in list(s["base"].items())[-20:]}
+
+
+def elsewhere(s: dict) -> str:
+    """Does the screen show the saved spot? Asked only while the game is in front: otherwise the picture is of another window."""
+    if not (s.get("spot") or {}).get("grid") or not win.in_front(s["exe"]):
+        return ""
+    try:
+        same = win.alike(s["spot"]["grid"], win.grid(*win.grab(s["exe"])))
+    except (Fail, OSError):
+        return ""
+    return "" if same >= SAME_PLACE else f"The picture is not the one of the saved spot (likeness {same:.2f}, the same place gives 0.9): {s['spot']['text']}"
+
+
+def _ready_to_test(s: dict, where: Path) -> bool:
+    """Things that make every number wrong. Returns whether the lab keeps the game running behind other windows."""
+    if s.get("mains") and win.on_battery():
+        raise Fail("NOT TESTED. The charger is out: on battery every number is another one. Ask the user to plug it in.")
+    return any(x[0] == "W" for x in lines(where))
+
+
 def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str = "", free: bool = False, tell=lambda s: None, focus: bool = True, whole: bool = False, **wish) -> dict:
     """One idea, start to verdict. `whole`: this key leaves out the entire step, not a part of it."""
     s, where = state(game), folder(game)
@@ -250,7 +316,11 @@ def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str
     if (wish.get("skip") or wish.get("shaders")) and not s["timer"]:
         raise Fail("Leaving out graphics steps and swapping shaders works in Direct3D 12 games only.")
     items, sides, keys = wishes(where, **wish)
+    focus = focus and not _ready_to_test(s, where)
     dll, b = build(where, s["bits"]) if keys or s["set"] else (None, "none")
+    lost, silent = patch.unused(where) if keys else ([], [])
+    if dead := sorted({*keys, *s["set"]} & set(silent)):
+        raise Fail(f"NOT TESTED. \"{', '.join(dead)}\" is only asked for in code that nothing calls ({', '.join(lost[:6])}). Wire it up in install().")
     free = bool(free or wish.get("skip") or wish.get("code"))
     still = holds(s)
     if len(items) + len(still) > 16:
@@ -303,20 +373,29 @@ def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str
            "at": time.strftime("%Y-%m-%d %H:%M"), "notes": _notes(rows, number, b, keys, table)}
     best = max(table[1:], key=lambda r: r["gain"])
     out.update(verdict=best["verdict"], gain=best["gain"], best=best["side"])
+    s = state(game)
     if any(x.startswith("NEVER RUN") for x in out["notes"]):
         out["verdict"] = "never run"
+    elif moved := drifted(s, table[0]["fps"]):
+        out["verdict"] = "not comparable"
+        out["notes"].append(moved)
+    else:
+        _usual(s, table[0]["fps"])
+    if place := elsewhere(s):
+        out["notes"].append(place)
+    if lost:
+        out["notes"].append(f"Nothing calls {', '.join(lost[:8])}. Forgotten in install()?")
     if s["timer"]:
         try:
             out["gpu"] = gpu.read(str(where / "gpu-steps.txt"), trial=number)
         except Fail:
             pass
-    s = state(game)
     s["tries"].append({k: v for k, v in out.items() if k != "gpu"})
     keep(game, s)
     return out
 
 
-def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: list[str], side: int, seconds: float) -> dict:
+def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: list[str], side: int, seconds: float, frames: list | None = None) -> dict:
     """One run: every frame's time while one side is held. The lab counts the frames itself, so Windows' recording permission is not needed."""
     number = state(s["game"]).get("last", 0) + 1
     keep(s["game"], {**state(s["game"]), "last": number})
@@ -336,6 +415,8 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
     _wait(where, dog, lambda _: True if csv.is_file() and csv.read_text("utf-8", "replace").rstrip().endswith("// complete") else None, 8, "The lab did not finish the recording.")
     try:
         m = bench.load(csv)
+        if frames is not None:
+            frames += [float(x) for x in csv.read_text("utf-8").splitlines() if x[:1].isdigit()]
     finally:
         csv.unlink(missing_ok=True)
     if s["timer"]:
@@ -347,6 +428,7 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
             m["limit"] = "cap-or-wait" if m["cap"] else "gpu" if m["gpu_busy"] >= 0.9 else "unknown"
         except (Fail, IndexError):
             pass
+    m["trial"] = number
     return m
 
 
@@ -364,14 +446,102 @@ def run(game: str, seconds: float, delay: float, focus: bool) -> dict:
     with win.Watchdog(s["exe"], False) as dog:
         dog.sleep(delay)
         dog.focus = focus
-        return _measure(s, where, dog, dll, [], 0, seconds)
+        m = _measure(s, where, dog, dll, [], 0, seconds)
+        m.pop("trial")
+        return m
 
 
-def prove(game: str, name: str, runs: int, seconds: float, installed: list[str], scene: str, focus: bool = True, tell=lambda s: None, trade: bool = False, **wish) -> dict:
-    """The 3-run check without a restart: off on on off off on, each a run of its own, judged like any other runs."""
+def tour(game: str, seconds: float = 60, part: float = 5, focus: bool = True) -> dict:
+    """Ride or walk through the level while the lab writes along: where is it slowest, and what is dear there? A spot picked by hand is often one of the
+    good ones, and a cure for it leaves the bad places as they were."""
     s, where = state(game), folder(game)
     connect(s, where)
+    focus = focus and not _ready_to_test(s, where)
+    dll, shown = build(where, s["bits"])[0] if s["set"] else None, []
+    with win.Watchdog(s["exe"], focus) as dog:
+        class Eyes:  # the same waiting, with a picture in every part of the way
+            check = dog.check
+
+            @staticmethod
+            def sleep(n):
+                began = time.time()
+                while n > 2 * part and len(shown) < int(n / part):
+                    dog.sleep(max(0.0, began + (len(shown) + 0.5) * part - time.time()))
+                    try:
+                        shown.append(win.grab(s["exe"]) if win.in_front(s["exe"]) and len(shown) < 40 else None)
+                    except Fail:
+                        shown.append(None)
+                dog.sleep(max(0.0, began + n - time.time()))
+        frames: list[float] = []
+        m = _measure(s, where, Eyes, dll, [], 0, seconds, frames)
+    parts, at = [], 0.0
+    for f in frames:
+        i = int(at // (part * 1000))
+        while len(parts) <= i:
+            parts.append([])
+        parts[i].append(f)
+        at += f
+    if len(parts) > 1 and sum(parts[-1]) < part * 500:
+        parts.pop()
+    rows = [{"at": round(i * part), "fps": round(len(p) * 1000 / sum(p), 1), "worst_ms": round(max(p), 1)} for i, p in enumerate(parts) if p]
+    out = {"avg_fps": m["avg_fps"], "low1_fps": m["low1_fps"], "parts": rows, "worst": [], "at": time.strftime("%Y-%m-%d %H:%M")}
+    steps = None
+    if s["timer"]:
+        try:
+            steps = gpu.read(str(where / "gpu-steps.txt"), trial=m["trial"])
+        except Fail:
+            pass
+    usual = {x["step"]: x["ms"][0] for x in steps["steps"]} if steps else {}
+    for old in where.glob("tour-*.png"):
+        old.unlink()
+    for r in sorted(rows, key=lambda r: r["fps"])[:3]:
+        w = dict(r)
+        if steps:
+            try:  # the recording began two seconds after the trial
+                here = gpu.read(str(where / "gpu-steps.txt"), steps["began"] + 2 + r["at"], steps["began"] + 2 + r["at"] + part, trial=m["trial"])["steps"]
+                w["dear"] = [{"step": x["step"], "ms": x["ms"][0], "more": round(x["ms"][0] - usual.get(x["step"], 0), 2)} for x in here[:6]]
+            except Fail:
+                pass
+        i = int(r["at"] / part)
+        if i < len(shown) and shown[i] and not win.black(shown[i][2]):
+            p = where / f"tour-{r['at']}s.png"
+            win.png(p, *shown[i])
+            w["picture"] = str(p)
+        out["worst"].append(w)
+    s = state(game)
+    s["tour"] = out
+    keep(game, s)
+    return out
+
+
+def describe_tour(r: dict) -> str:
+    L = [f"{r['avg_fps']} fps on the whole way, 1% low {r['low1_fps']}. Every part: " + " ".join(f"{x['at']}s:{x['fps']:.0f}" for x in r["parts"]), "Slowest:"]
+    for w in r["worst"]:
+        L.append(f"  at {w['at']} s: {w['fps']} fps, longest frame {w['worst_ms']} ms" + (f"  {w['picture']}" if "picture" in w else ""))
+        L += [f"      {x['ms']:.2f} ms ({x['more']:+.2f} against the whole way)  {x['step'][:90]}" for x in w.get("dear", [])]
+    return "\n".join(L + ["Work where it is slowest: let the user go there, and save it with `fps lab spot`. Prove the result there and in one more place."])
+
+
+def prove(game: str, name: str, runs: int, seconds: float, installed: list[str], scene: str, focus: bool = True, tell=lambda s: None, trade: bool = False, everything: bool = False, **wish) -> dict:
+    """The 3-run check without a restart: off on on off off on, each a run of its own, judged like any other runs. `everything`: all keys that are
+    held against none of them, the number for the whole package."""
+    s, where = state(game), folder(game)
+    connect(s, where)
+    if everything:
+        if not s["set"]:
+            raise Fail("--everything means all held keys against none, and nothing is held: `fps lab set` first.")
+        wish["flips"] = [f"{k}=0,{v}" for k, v in s["set"].items() if float(v)] + [x for x in wish.get("flips") or [] if x.partition("=")[0] not in s["set"]]
+        s = {**s, "set": {}}
+    if not scene:
+        if not s.get("spot"):
+            raise Fail("Which place is this? `fps lab spot` saves it, or say it with --scene.")
+        if place := elsewhere(s):
+            raise Fail(place + "\nGo back there, or name this place with --scene.")
+        scene = s["spot"]["text"]
     items, sides, keys = wishes(where, **wish)
+    if len(items) + len(holds(s)) > 16:
+        raise Fail("At most 16 things at once, held values included.")
+    focus = focus and not _ready_to_test(s, where)
     if sides != 2:
         raise Fail("Two sides here: off and on.")
     if wish.get("skip") or wish.get("code"):
@@ -388,6 +558,9 @@ def prove(game: str, name: str, runs: int, seconds: float, installed: list[str],
         for i, side in enumerate(order):
             tell(f"Run {i + 1} of {len(order)}, {'on' if side else 'off'}: {seconds:.0f} s")
             m = _measure(s, where, dog, dll, items, side, seconds)
+            if i == 0 and (moved := drifted(state(game) if not everything else s, m["avg_fps"])):
+                raise Fail("STOPPED after the first run, nothing was saved. " + moved)
+            m.pop("trial")
             bench.save(game, labels[side], m, scene, sorted(base + ([f"{x} (build {b})" for x in items] if side else [])), trade and bool(side))
     return bench.compare(game, *labels)
 
@@ -426,6 +599,8 @@ def describe(r: dict) -> str:
     L += ["  ! " + x for x in r["notes"]]
     if r["verdict"] == "never run":
         L.append("NOT TESTED.")
+    elif r["verdict"] == "not comparable":
+        L.append("NOT COMPARABLE, so no verdict. Nothing goes into the books.")
     elif r["free"]:
         L.append("IF IT WERE FREE: " + (f"{r['gain']:+.1%}. That is the most that doing THIS step cheaper can give. It says nothing about the rest of the game." if r["verdict"] == "faster" else
                                         "nothing, as things are now. Take the next one." if r["verdict"] == "nothing" else f"{r['verdict']}. Try longer, or a calmer spot."))
@@ -491,19 +666,29 @@ def calm(game: str) -> None:
 
 # --- the spot: how to get back to the same place after a crash -------------------------------------------------------
 
-def spot(game: str, text: str = "") -> dict:
-    """With text: this is where everything is measured. Without: what was it, and does it look the same now?"""
+def spot(game: str, text: str = "", here: bool = False) -> dict:
+    """With text: this is where everything is measured. Without: what was it, and does it look the same now? `here`: yes, this is it, take today's speed."""
     s, where = state(game), folder(game)
     now = status(game)
     if text:
         s["spot"] = {"text": text, "fps": now["fps"], "at": time.strftime("%Y-%m-%d %H:%M")}
+        s["base"] = {}
     elif not s.get("spot"):
         raise Fail("No spot saved yet: fps lab spot \"<game>\" \"<which save, where to go, where to stand and look>\"")
-    out = {**s["spot"], "now_fps": now["fps"], "running": now["running"], "pictures": []}
+    if here:
+        s["base"] = {}
+    out = {**{k: v for k, v in s["spot"].items() if k != "grid"}, "now_fps": now["fps"], "running": now["running"], "pictures": []}
     if now["running"]:
         name = "spot" if text else "spot-now"
         try:
             win.shots(s["exe"], where, name)
+            if win.in_front(s["exe"]):
+                view = win.grid(*win.grab(s["exe"]))
+                if text or here:
+                    s["spot"]["grid"] = view
+                elif s["spot"].get("grid"):
+                    out["likeness"] = round(win.alike(s["spot"]["grid"], view), 2)
+                    out["same"] = out["likeness"] >= SAME_PLACE
         except Fail as e:
             out["no_picture"] = str(e)
     out["pictures"] = [str(p) for x in ("spot", "spot-now") if (p := where / f"{x}-1.png").is_file()]
@@ -584,7 +769,8 @@ def ceiling(game: str, steps: list[str], seconds: float = 12, tell=lambda s: Non
 
 
 def look(game: str, **wish) -> dict:
-    """The same spot with and without the change, photographed within seconds, and judged by Butteraugli."""
+    """The same spot with and without the change, judged by Butteraugli. Each side twice, every picture the average of 16: single pictures of a game with
+    film grain and moving grass differ more from each other than from the change."""
     from . import look as eyes
     s, where = state(game), folder(game)
     connect(s, where)
@@ -593,21 +779,28 @@ def look(game: str, **wish) -> dict:
     out, spot, number = {}, home() / "looks" / f"{time.strftime('%Y%m%d-%H%M%S')}-{where.name}", s.get("last", 0)
     try:
         with win.Watchdog(s["exe"]) as dog:
-            for turn, k, n in ((0, 0, 1), (1, 1, 2), (2, 0, 1)):  # A B B A: a scene that drifts slowly then differs as much without the change
+            for turn, k in enumerate((0, 1, 1, 0)):  # A B B A: a scene that drifts slowly then differs as much without the change
                 side = "AB"[k]
                 number += 1
                 push(where, number, items + holds(s), dll, s["set"], hold=k)
                 _wait(where, dog, lambda r: next((x for x in r if x[0] == "C" and x[1] == str(number)), None), 15, "The lab in the game does not answer.")
                 dog.sleep(1.5)  # filters that work over time need some frames to settle
-                out.setdefault(side, []).extend(win.shots(s["exe"], spot, f"{side}{turn}" if turn == 2 else side, n, 0.7))
+                w, h, raw = win.average(s["exe"])
+                if win.black(raw):
+                    raise Fail("The pictures are black. The game runs in exclusive fullscreen: ask the user to switch it to borderless window.")
+                spot.mkdir(parents=True, exist_ok=True)
+                p = spot / f"{side}-{turn // 2 + 1}.png"
+                win.png(p, w, h, raw)
+                out.setdefault(side, []).append(p)
     finally:
         push(where, 0, [], dll, s["set"])
     keep(game, {**state(game), "last": number})
-    return {"shots": {k: [str(p) for p in v] for k, v in out.items()}, **eyes.compare(out["A"], out["B"])}
+    return {"shots": {k: [str(p) for p in v] for k, v in out.items()}, **eyes.compare(out["A"], out["B"], True)}
 
 
-def to_patch(scan: dict, name: str, values: dict) -> dict:
-    """The lab's patch.c as a DLL of its own, for the 3-run proof and for the user to keep."""
+def to_patch(scan: dict, name: str, values: dict, shaders: list[str] = ()) -> dict:
+    """The lab's code as a DLL of its own, for the 3-run proof and for the user to keep. Without values: what is held now. `shaders`: changed shaders
+    from the lab's replace folder that go into the DLL, under the key `shaders`."""
     game = scan["name"]
     s, where, out = state(game), folder(game), home() / "patches" / name
     if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", name):
@@ -617,7 +810,8 @@ def to_patch(scan: dict, name: str, values: dict) -> dict:
     patch.allowed(scan)
     # the lab's own place is free again once the lab is out
     proxy, bits = (s["proxy"], s["bits"]) if active(game) else patch.stand_in(scan, None)
-    src = (where / "patch.c").read_text("utf-8", "replace")
+    values = values or dict(s["set"])
+    src = source(where)
     keys = sorted(set(re.findall(KEYS, src)) | set(values))
     if missing := [k for k in values if f'"{k}"' not in src]:
         raise Fail(f"patch.c never asks for {', '.join(missing)}.")
@@ -625,6 +819,15 @@ def to_patch(scan: dict, name: str, values: dict) -> dict:
     patch.forward(out, proxy, bits)
     for x in ("tenx.h", "patch.c"):
         shutil.copyfile(where / x, out / x)
+    if (where / "parts").is_dir():
+        shutil.copytree(where / "parts", out / "parts")
+    if shaders:
+        hashes = [x.split()[1] for x in wishes(where, shaders=shaders)[0]]
+        if missing := [h for h in hashes if not (where / "replace" / f"{h}.cso").is_file()]:
+            shutil.rmtree(out)
+            raise Fail(f"No {', '.join(missing)}.cso in {where / 'replace'}.")
+        patch.write_shaders(out, [("shaders", h, (where / "replace" / f"{h}.cso").read_bytes()) for h in hashes])
+        values, keys = {**values, "shaders": 1}, [*keys, "shaders"]
     patch.write_ini(out / f"{name}.ini", "; 0 = off\n[patches]\n" + "".join(f"{k}={values.get(k, 0)}\n" for k in keys))
     try:
         return patch.build(name)
@@ -659,7 +862,7 @@ static void install(void) {
 
 
 def _print() -> str:
-    return patch.fingerprint(*sorted(patch.TEMPLATES.glob("*.[ch]")), *sorted((patch.TEMPLATES / "toy").glob("*.c")))
+    return patch.fingerprint(*sorted(p for x in ("*.[ch]", "*.cpp") for p in patch.TEMPLATES.glob(x)), *sorted((patch.TEMPLATES / "toy").glob("*.c")))
 
 
 def tested() -> bool:
@@ -733,8 +936,22 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
             expect("a function is left out: what if it were free?", t["free"] and t["gain"] > 0.8, f"{t['gain']:+.0%}")
             t = go(name, "a key nobody asks for", flips=["ghost"])
             expect("code that is never reached is noticed", t["verdict"] == "never run", t["verdict"])
+            src.write_text(src.read_text("utf-8").replace("static void install(void) {", "static void lost(void) { (void)on(\"lost\"); }\nstatic void install(void) {"), "utf-8")
+            try:
+                go(name, "a key in code nobody calls", flips=["lost"])
+                expect("code that nothing calls is refused before the test", False, "it was tested")
+            except Fail as e:
+                expect("code that nothing calls is refused before the test", "nothing calls" in str(e), str(e)[:60])
         else:
             notes.append(f"The {api} test program does not start on this PC.")
+        if done:
+            procs[-1].kill()
+            procs[-1].wait()
+            calm(name)
+            procs.append(subprocess.Popen([str(exe), api, "40", "polite"], cwd=exe.parent, stdout=subprocess.DEVNULL))
+            time.sleep(12)
+            rate = status(name)["fps"] or 0
+            expect("a game that stops behind other windows keeps running", rate > 60, f"{rate:.0f} fps, 10 without help")
         if bits == 64:
             name, exe, start = game("gpu", "tenxgpu.exe", "d3d12", ("user32.lib", "winmm.lib", "d3dcompiler.lib", "dxguid.lib"), [card, "0"], True)
             if start():
@@ -752,10 +969,30 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
                 t = go(name, "the dear shader rewritten", shaders=[dear])
                 expect("a rewritten shader is swapped into the running game", not t["free"] and t["verdict"] == "faster", f"{t['gain']:+.0%}")
                 time.sleep(4)
-                calm = gpu.read(str(where / "gpu-steps.txt"), start=gpu.read(str(where / "gpu-steps.txt"), trial=t["id"])["seconds"] - 1.5)
-                expect("after an experiment the price list goes on", bool(calm["steps"]), f"{len(calm['steps'])} steps")
+                rest = gpu.read(str(where / "gpu-steps.txt"), start=gpu.read(str(where / "gpu-steps.txt"), trial=t["id"])["seconds"] - 1.5)
+                expect("after an experiment the price list goes on", bool(rest["steps"]), f"{len(rest['steps'])} steps")
             else:
                 notes.append("No Direct3D 12 here: the graphics timer was not tested.")
+            if done[-1]["test"].startswith("after an"):
+                procs[-1].kill()
+                p = subprocess.Popen([str(exe), card, "0", "11"], cwd=exe.parent, stdout=subprocess.DEVNULL)
+                procs.append(p)
+                time.sleep(20)
+                n = next((int(x[2]) for x in reversed(lines(where)) if x[0] == "H"), 0)
+                expect("a long silence at the start, then a new swap chain: no crash", p.poll() is None and n > 100, f"{n} frames")
+                p.kill()
+                p.wait()
+                scanned = {"name": name, "exe": str(exe), "path": str(exe.parent), "anticheat": [], "apis": ["d3d12"]}
+                own = f"selftest-{os.getpid()}"
+                built = to_patch(scanned, own, {}, ["all"])
+                off(name)
+                m = changes.apply(scanned, own, [built["dll"], built["ini"]], [], leaves=[f"{own}.log"])
+                p = subprocess.Popen([str(exe), card, "0"], cwd=exe.parent, stdout=subprocess.DEVNULL)
+                procs.append(p)
+                time.sleep(24)
+                log = exe.parent / f"{own}.log"
+                said = log.read_text("utf-8", "replace") if log.is_file() else "no log"
+                expect("a finished patch brings its changed shader along, and says that it is used", p.poll() is None and "shader 1 of 1 in place" in said and "not used yet: none" in said, said.strip().splitlines()[-1])
     finally:
         for x in procs:
             x.kill()
@@ -764,9 +1001,14 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
             if m := active(g):
                 changes.undo(m["id"], force=True)
                 shutil.rmtree(home() / "changes" / m["id"], ignore_errors=True)
+            for m in [m for m in changes.history() if m["game"] == g]:
+                if not m["undone"]:
+                    changes.undo(m["id"], force=True)
+                shutil.rmtree(home() / "changes" / m["id"], ignore_errors=True)
             shutil.rmtree(folder(g), ignore_errors=True)
             shutil.rmtree(bench.runs_dir(g), ignore_errors=True)
         shutil.rmtree(root, ignore_errors=True)
+        shutil.rmtree(home() / "patches" / f"selftest-{os.getpid()}", ignore_errors=True)
     ok = bool(done) and all(x["ok"] for x in done)
     if ok:
         (home() / "lab" / "selftest.json").write_text(json.dumps({"of": _print(), "at": time.strftime("%Y-%m-%d %H:%M")}), "utf-8")

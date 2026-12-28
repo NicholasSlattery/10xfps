@@ -32,7 +32,7 @@ static double now_s(void) {
 /* ---- hooks ---- */
 
 /* COM objects share a table of functions per class. Several classes can exist, so the originals are kept per table. */
-typedef struct { void **vt; void *orig[96]; } Table;
+typedef struct { void **vt; void *orig[96], *first[96]; } Table; /* first: as it was before anybody hooked on top of us */
 static Table tables[32];
 static volatile LONG ntables;
 static CRITICAL_SECTION lock;
@@ -41,6 +41,15 @@ static void **orig(void *obj) {
     void **vt = *(void ***)obj;
     for (int i = 0; i < ntables; i++) if (tables[i].vt == vt) return tables[i].orig;
     return vt;
+}
+static void **first(void *obj) {
+    void **vt = *(void ***)obj;
+    for (int i = 0; i < ntables; i++) if (tables[i].vt == vt) return tables[i].first;
+    return vt;
+}
+static int same_module(void *a, void *b) {
+    HMODULE x = NULL, y = NULL; DWORD f = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
+    return GetModuleHandleExA(f, (LPCSTR)a, &x) && GetModuleHandleExA(f, (LPCSTR)b, &y) && x == y;
 }
 typedef struct { int at; void *mine; } Hook;
 static void hook_object(const char *what, void *obj, const Hook *h, int n, int size) {
@@ -51,6 +60,7 @@ static void hook_object(const char *what, void *obj, const Hook *h, int n, int s
     if (i < 32 && (i == ntables || vt[h[0].at] != h[0].mine)) {
         if (VirtualProtect(vt, size * sizeof *vt, PAGE_READWRITE, &old)) {
             memcpy(tables[i].orig, vt, size * sizeof *vt);
+            for (int k = 0; k < size; k++) if (i == ntables || same_module(vt[k], vt)) tables[i].first[k] = vt[k];
             tables[i].vt = vt;
             if (i == ntables) InterlockedIncrement(&ntables);
             for (int k = 0; k < n; k++) if (h[k].at < size) vt[h[k].at] = h[k].mine;
@@ -147,6 +157,20 @@ static void stamp(void *l, Rec *r) { REAL(GCL, EndQuery, l)((GCL *)l, heap, D3D1
  * A step is named by its shader's hash, by a part of its name, or by the size of what it draws into (4096x4096, or 4096x4096@0,2048). */
 static const char *name_of(void *pso);
 static char skips[8][64]; static volatile LONG nskips, skipping, skip_list = 1, took_effect; /* how often a step was left out or a shader swapped */
+/* What a skip means, worked out once when it is set: this is asked for every single draw. */
+typedef struct { int n, w, h, x, y, rt, kind; } Skip;
+static Skip skip_at[8];
+static void skip_add(const char *what) {
+    Skip k = {0}; const char *c = strchr(what, ',');
+    if (nskips >= 8) return;
+    snprintf(skips[nskips], sizeof skips[0], "%s", what);
+    k.n = sscanf(what, "%dx%d@%d,%d", &k.w, &k.h, &k.x, &k.y); k.rt = k.kind = -1;
+    if (k.n == 2 && c && !strcmp(c, ",depthonly")) k.rt = 0;
+    else if (k.n == 2 && c && sscanf(c, ",%dtarget", &k.rt) != 1) k.rt = -1;
+    if (k.n != 2 && k.n != 4) k.n = 0;
+    for (int i = 0; i < (int)(sizeof KIND / sizeof KIND[0]); i++) if (KIND[i] && !strcmp(what, KIND[i])) k.kind = i;
+    skip_at[nskips] = k; nskips++;
+}
 static int left_out(List *s, int kind) {
     Pso *p;
     if (!skipping || !s || s->inside || (kind != K_DRAW && kind != K_COMPUTE && kind != K_RAYS && kind != K_DLSS)) return 0;
@@ -159,10 +183,10 @@ static int left_out(List *s, int kind) {
     }
     if (p && p->skip) return 1;
     for (int i = 0; i < nskips; i++) {
-        int w, h, x, y, n = sscanf(skips[i], "%dx%d@%d,%d", &w, &h, &x, &y), rt; const char *c = strchr(skips[i], ',');
-        if (n == 2 && c && (sscanf(c, ",%dtarget", &rt) == 1 || (!strcmp(c, ",depthonly") && !(rt = 0))) && s->nrt != rt) continue; /* as the price list writes it: "1472x832, 4 targets" */
-        if (!strcmp(skips[i], KIND[kind])) return 1; /* "upscale", "rays" */
-        if (kind == K_DRAW && ((n == 2 && s->w == w && s->h == h) || (n == 4 && s->w == w && s->h == h && s->vx == x && s->vy == y))) return 1;
+        const Skip *k = &skip_at[i];
+        if (k->rt >= 0 && s->nrt != k->rt) continue; /* as the price list writes it: "1472x832, 4 targets" */
+        if (k->kind == kind) return 1; /* "upscale", "rays" */
+        if (kind == K_DRAW && k->n && s->w == k->w && s->h == k->h && (k->n == 2 || (s->vx == k->x && s->vy == k->y))) return 1;
     }
     return 0;
 }
@@ -678,19 +702,33 @@ static void presented(void) {
     if (flip_every) flip_step(n);
 #endif
 }
+/* An overlay (or the lab's own second way of counting) can hook on top of us, and be hooked again when the game makes its next swap chain.
+ * Then the two call each other until the stack is full. So whoever comes back while still inside goes to the very first function. */
+static __declspec(thread) void *showing;
+#ifdef TENX_LAB
+static int behind_on; /* see behind.h: the lab measures also while nobody can see the game */
+#define OCCLUDED_IS_FINE(r) (behind_on && (r) == DXGI_STATUS_OCCLUDED ? S_OK : (r))
+#else
+#define OCCLUDED_IS_FINE(r) (r)
+#endif
+static volatile LONG chains; /* swap chains the timer listens to */
 static HRESULT STDMETHODCALLTYPE s_Present(IDXGISwapChain1 *s, UINT a, UINT b) {
-    HRESULT r = REAL(IDXGISwapChain1, Present, s)(s, a, b);
+    void *before = showing; HRESULT r;
+    if (before == s) return ((IDXGISwapChain1Vtbl *)first(s))->Present(s, a, b);
+    showing = s; r = REAL(IDXGISwapChain1, Present, s)(s, a, b); showing = before;
     if (!(b & DXGI_PRESENT_TEST)) { presented(); }
-    return r;
+    return OCCLUDED_IS_FINE(r);
 }
 static HRESULT STDMETHODCALLTYPE s_Present1(IDXGISwapChain1 *s, UINT a, UINT b, const DXGI_PRESENT_PARAMETERS *p) {
-    HRESULT r = REAL(IDXGISwapChain1, Present1, s)(s, a, b, p);
+    void *before = showing; HRESULT r;
+    if (before == s) return ((IDXGISwapChain1Vtbl *)first(s))->Present1(s, a, b, p);
+    showing = s; r = REAL(IDXGISwapChain1, Present1, s)(s, a, b, p); showing = before;
     if (!(b & DXGI_PRESENT_TEST)) { presented(); }
-    return r;
+    return OCCLUDED_IS_FINE(r);
 }
 static void hook_swapchain(void *s) {
     static const Hook h[] = {{SLOT(IDXGISwapChain1, Present), s_Present}, {SLOT(IDXGISwapChain1, Present1), s_Present1}};
-    if (timing) hook_object("swap chain", s, h, 2, sizeof(IDXGISwapChain1Vtbl) / sizeof(void *));
+    if (timing) { hook_object("swap chain", s, h, 2, sizeof(IDXGISwapChain1Vtbl) / sizeof(void *)); InterlockedIncrement(&chains); }
 }
 static HRESULT STDMETHODCALLTYPE f_Swap(IDXGIFactory2 *f, IUnknown *q, DXGI_SWAP_CHAIN_DESC *d, IDXGISwapChain **o) {
     HRESULT r = REAL(IDXGIFactory2, CreateSwapChain, f)(f, q, d, o);

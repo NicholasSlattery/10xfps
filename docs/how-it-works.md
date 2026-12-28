@@ -5,7 +5,8 @@
 ## What happens when you say "optimize"
 
 1. **Scan.** Engine, graphics API, 32 or 64 bit, upscaler and PhysX versions, anti-cheat, leftover mods. Without starting the game.
-2. **Recall.** Everything known about this game, this engine and these DLLs, best first.
+2. **Recall.** Everything known about this game, this engine and these DLLs, best first. If somebody already wrote and measured a patch for exactly this version, `fps install` builds it on your PC
+   and puts it in, and that can be the end of it.
 3. **Aim absurdly high.** "Optimize my game" becomes a brief like this one:
    > *Make it 10x faster. The target is deliberately absurd. Do not negotiate it down. Work as if a 10x win is hidden in
    > this game and nobody has told you where.*
@@ -15,7 +16,8 @@
 5. **Go into the code.** Known fixes first. Then it hunts for the one broken thing: UnhobbleX did not make PhysX 5% cheaper, it asked why it runs on one core.
    After that it prices every step of a frame, on the processor and on the graphics card, names the
    function behind each stutter that comes back at the same moment, and writes patches for them. **The game stays open while it does that**:
-   it changes the code inside the running game, flips it on and off, and knows in 5 to 20 seconds if an idea is worth anything.
+   it changes the code inside the running game, flips it on and off, and knows in 5 to 20 seconds if an idea is worth anything. If the unchanged game suddenly runs at another speed than before, it
+   gives no verdict at all.
    Lower settings are offered last, and never counted as the win.
 6. **Not stop at "good enough".** The agent does not decide when it is done. `fps quit-check` does: it stays closed until the goal is reached, or
    the five most expensive steps were each cured or measurably cannot be, or you say stop. Trims are not enough: the three dearest steps each need an attempt to replace them
