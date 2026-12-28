@@ -54,7 +54,7 @@ def set_goal(game: str, times: str, complaint: str | None, hz: int | None, caref
     b = read(game)
     old = b["goal"] or {}
     b["goal"] = {"times": times, "complaint": complaint or old.get("complaint"), "fps": wanted or old.get("asked") or hz or 60, "asked": wanted or old.get("asked"), "careful": careful,
-                 "since": old.get("since") or time.time(), **{k: chosen.get(k) or old.get(k) for k in ("start", "chose", "quality", "target")}}
+                 "since": old.get("since") or time.time(), **{k: chosen.get(k) or old.get(k) for k in ("start", "chose", "quality", "target", "fidelity")}}
     b.setdefault("said", time.time())
     b["touched"] = time.time()
     b.pop("stopped", None)
@@ -65,6 +65,10 @@ def set_goal(game: str, times: str, complaint: str | None, hz: int | None, caref
 def factor(b: dict) -> float:
     m = re.match(r"\s*(\d+(?:\.\d+)?)", (b["goal"] or {}).get("times") or "")
     return max(1.1, float(m[1])) if m else 10.0
+
+
+def fidelity(game: str) -> str:
+    return (read(game)["goal"] or {}).get("fidelity") or ""
 
 
 def results(game: str) -> list[dict]:
@@ -267,7 +271,19 @@ def _proof(game: str, proof: str, hunt: bool = False) -> dict:
         if r["rows"][0]["verdict"] in ("not enough runs", "not comparable"):
             raise Fail(f"{before} against {after}: {r['rows'][0]['verdict']}.")
         best = next((x for x in r["rows"] if x["verdict"] == "better"), r["rows"][0])
-        return {"result": {"better": "faster", "worse": "slower"}.get(best["verdict"], "nothing"), "gain": round(best["change"], 4), "free": False, "note": f"{best['metric']}, {before} -> {after}", "bench": True, "trade": bool(bench.read(game, after).get("trade")),
+        data = bench.read(game, after)
+        samples = data["runs"]
+        refs = samples[0].get("replays", [])
+        if not all(s.get("replays", []) == refs for s in samples):
+            raise Fail("Mixed replay evidence under one benchmark label.")
+        if refs:
+            regression = next((x for x in r["rows"] if x["verdict"] == "worse"), None)
+            if regression:
+                best = regression
+            elif any(x["step"].lower().startswith("hitch") for x in refs):
+                best = next((x for x in r["rows"][1:] if x["verdict"] == "better"), r["rows"][-1])
+        return {"result": {"better": "faster", "worse": "slower"}.get(best["verdict"], "nothing"), "gain": round(best["change"], 4), "free": False, "note": f"{best['metric']}, {before} -> {after}", "bench": True, "trade": bool(data.get("trade")),
+                "metric": best["metric"], "replays": refs, "fidelity": samples[0].get("fidelity", "unclassified"),
                 "lab": "lab" in (bench.read(game, after).get("installed") or []), "together": len(set(bench.read(game, after).get("installed") or []) - set(bench.read(game, before).get("installed") or []))}
     raise Fail("--proof is lab:<number of the try> or bench:<label before>:<label after>.")
 
@@ -292,6 +308,10 @@ def tried(game: str, step: str, cure: str, proof: str, why_not: str = "", what: 
     if not p["free"] and cure not in CURES and not b["goal"]["careful"] and p["result"] != "nothing to do":
         raise Fail("--cure is one of: " + "; ".join(f"{k} ({v})" for k, v in CURES.items()))
     name = step if b["goal"]["careful"] else match(b, step)
+    if p.get("replays") and not any(x["step"] == name for x in p["replays"]):
+        raise Fail("This replay belongs to a different step.")
+    if p.get("bench") and b["goal"].get("fidelity") == "exact" and cure in ("rewrite", "replace", "parallel") and not p.get("replays"):
+        raise Fail("Exact rewrites need a lab proof with --exact project/candidate.")
     if any(x["step"] == name and x["proof"] == proof for x in b["tries"]):
         raise Fail("That result is in the books already.")
     side, price = next(((w, s) for w, l in b["prices"].items() for s in l["steps"] if s["step"] == name), ("", None))
@@ -320,7 +340,8 @@ def _gone(b: dict, step: str, won: list[dict]) -> float:
         return 1.0  # a hitch: gone is gone
     if before and list_ and list_["at"] > max(t["at"] for t in won):
         return 1 - now / max(before)
-    best_of = {t["cure"]: t for t in won if _own(b, t) is not None}  # the last word on each kind
+    # A change in hitches or lows cannot be converted to average frame milliseconds.
+    best_of = {t["cure"]: t for t in won if _own(b, t) is not None and t.get("metric", "Average fps") == "Average fps" and _own(b, t) > -1}
     return sum((t.get("frame_ms") or list_["frame_ms"]) * (1 - 1 / (1 + _own(b, t))) for t in best_of.values()) / max(before or [now])
 
 
@@ -361,8 +382,9 @@ def closed(b: dict, step: str) -> tuple[bool, str]:
     most = max((t["gain"] for t in whole), default=None)
     kinds = {t["cure"] for t in cures}
     daring = step in [s["step"] for s in dear(b)[:DARING]] and not (most is not None and most < 0.03)
-    if daring and len(kinds) >= 1 and not kinds & set(BOLD):
-        return False, (helped + ". " if helped else f"{len(kinds)} trimmed, nothing gained ({', '.join(sorted(kinds))}). ") + "One of the three dearest steps, and nobody tried to replace it whole: --cure " + " or ".join(BOLD)
+    verified = any(t["cure"] == "rewrite" and t.get("replays") for t in cures)
+    if daring and len(kinds) >= 1 and not kinds & set(BOLD) and not verified:
+        return False, (helped + ". " if helped else f"{len(kinds)} trimmed, nothing gained ({', '.join(sorted(kinds))}). ") + "One of the three dearest steps, and nobody tried to replace it whole: --cure " + " or ".join(BOLD) + " or a replay-verified rewrite"
     if len(kinds) >= 2:
         return True, (helped + f", and these were all measured: {', '.join(sorted(kinds))}") if helped else f"{len(kinds)} different cures measured, none helped: {', '.join(sorted(kinds))}"
     if not daring and free and any(t["why_not"] for t in mine):
@@ -531,6 +553,8 @@ def stop(game: str, words: str) -> None:
 
 def lock(game: str, arg: str, kind: str, user_asked: str | None, timer: bool, rungs: tuple = ()) -> None:
     """Settings that lower the picture, and generated frames, wait until the real work is done. Or until the user asks for them."""
+    if fidelity(game) in ("exact", "visual"):
+        raise Fail("The user's fidelity choice excludes trades. Only change it if the user asks.")
     if user_asked:
         return
     if (read(game)["goal"] or {}).get("start") == "finished" or not quit_check(game, timer, rungs, final=False)["ok"]:  # taking over a patch was no work on this game
@@ -618,11 +642,23 @@ def report(game: str, changes: list[dict]) -> str:
     explored = [t for t in b["tries"] if not t.get("bench") and t["result"] == "faster" and not t["free"] and not any(x.get("bench") and x["step"] == t["step"] and x["cure"] == t["cure"] for x in b["tries"])]
     L += ["", "## Proven (3 runs a side)"]
     for g in groups.values():
+        metric = g[0].get("metric", "Average fps")
+        if metric != "Average fps":
+            L.append(f"- {metric} for {g[0]['proof']}")
         if len(g) == 1 and g[0].get("together", 1) < 2:
             L.append(f"- {g[0]['what']}: {g[0]['gain']:+.0%} ({g[0]['step'][:80]})")
         else:  # one proof for several changes: the sum is proven, the parts were only seen in the lab
             L += [f"- together {g[0]['gain']:+.0%} ({g[0].get('together') or len(g)} changes in one proof). Alone, seen in the lab:"] + [f"  - {t['what']}: " + (f"{x:+.1%}" if (x := _own(b, t)) is not None else "not known") + f" ({t['step'][:80]})" for t in g]
     L += [] if groups else ["- none"]
+    if groups:
+        L += ["", "## Output checks"]
+        for proof, group in groups.items():
+            t = group[0]
+            if t.get("replays"):
+                for x in t["replays"]:
+                    L.append(f"- {proof} · {x['name']} · exact on {sum(x['counts'].values())} replay cases for {x['target']}. Only the recorded fields were checked.")
+            else:
+                L.append(f"- {proof} · {t.get('fidelity', 'unclassified')}. No byte comparison recorded.")
     L += ["", "## Seen inside one run only, not proven"] + ([f"- {t['what']}: {t['gain']:+.0%}" for t in explored] or ["- none"])
     trades = [f"- {m['name']}: {m['trade']} (installed)" for m in changes if m.get("trade") and not m["undone"]]
     trades += [f"- {t['what']}: {t['gain']:+.0%}, proven" for t in b["tries"] if t.get("trade") and t["result"] == "faster"]

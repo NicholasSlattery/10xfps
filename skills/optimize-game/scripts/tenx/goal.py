@@ -77,7 +77,8 @@ UPPER = """\
 3. **Fix the code.** This is the job, and it happens in one start of the game (references/write-your-own-fix.md):
    `fps lab new {arg}`, then `fps price {arg}` for what every step costs, then from the top of that list `fps lab try`: first "what if it were
    free?", then a cure, 5 to 20 seconds each. Before that and after every win: `fps hunt {arg}`, for the one thing that is broken rather than expensive.
-   Each of the three dearest steps gets at least one attempt to replace it whole (`--cure replace` or `parallel`), not only trims. Hitches that return at the same moment are bugs with an address: `fps profile` names the function.
+   Each of the three dearest steps gets a replacement, parallel implementation or replay-verified rewrite. For recurring hitches profile the producer of the wait. Try preloading identical assets and cached pipelines.
+   Start with `fps rewrite new {arg}` and references/exact-rewrites.md. Capture real calls and effects, try competing implementations, reject mismatches, then prove the winner in the game. Reprice after each win.
    Agents have shipped this: Oblivion Remastered, Total War: ATTILA, legacy PhysX.
 4. **Swap the layer.** Graphics API translation, newer upscaler libraries, a replaced physics or audio library.
 5. **Leave the engine.** Source port, reimplementation, 64-bit rebuild (note `source-ports`)."""

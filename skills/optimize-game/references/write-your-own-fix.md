@@ -68,6 +68,8 @@ list should have been made first.
 
 The lesson of row three: the thread that waits is not the guilty one. Look at what the *others* did in the same milliseconds.
 
+**Before replacing a function or shader**, follow [Exact rewrites](exact-rewrites.md). Replay the original and competing implementations offline, then use the lab to measure the effect on the player. Identifying the right code location only verifies where to apply the change.
+
 **Replacing a whole function safely:** find it by a byte pattern that occurs once, check that its caller points to it, write a jump to yours.
 Test yours against the original method on thousands of random inputs *before* it goes near the game: same result, and how much faster.
 

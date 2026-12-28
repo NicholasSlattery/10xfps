@@ -790,6 +790,9 @@ class Books(Base):
         self.assertTrue(ledger.closed(ledger.read(self.name), "fog")[0])
 
     def test_the_two_sides_are_never_put_in_one_order(self):
+        # The two recordings can otherwise have identical mtimes on a coarse filesystem.
+        older = time.time() - 10
+        os.utime(bench.runs_dir(self.name) / "baseline.json", (older, older))
         for f in (60, 61, 62):
             bench.save(self.name, "later", {"avg_fps": f, "low1_fps": f, "low01_fps": f, "hitches_per_min": 0, "limit": "unknown", "spots": [], "cap": None}, "s")
         self.price("cpu", ["a=9", "b=8", "c=7", "d=6"])  # all threads together: sums that no frame ever waits for
@@ -834,9 +837,13 @@ class Books(Base):
         scanned = {**self.scan(), "anticheat": []}
         changes.apply(scanned, "x-fix", [str(dll)], [], leaves=["x-fix.log"])
         self.assertIn("has not run with it once", " ".join(self.check()["open"]))
-        (base / "x-fix.log").write_text("x: NOT active, the code is not what was expected")
+        log = base / "x-fix.log"
+        later = time.time() + 10  # simulate a launch after installation even on a coarse filesystem
+        log.write_text("x: NOT active, the code is not what was expected")
+        os.utime(log, (later, later))
         self.assertIn("NOT active", " ".join(self.check()["open"]))
-        (base / "x-fix.log").write_text("x: active")
+        log.write_text("x: active")
+        os.utime(log, (later + 1, later + 1))
         self.assertTrue(self.check()["ok"], self.check())
 
     def test_the_first_idea_must_not_wait(self):

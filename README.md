@@ -6,6 +6,8 @@ Lower settings do not count as a win. One command undoes what it changed.
 10xfps is a skill for Claude Code, Codex and other coding agents, for the PC games you own. It was mostly built with AI, which is why it has to prove
 every win.
 
+Ask for **exact rewrites** to compare replacements with recorded calls byte for byte. The [replay harness](skills/optimize-game/references/exact-rewrites.md) checks return values, writes and effects, then times candidates that match. An in-game benchmark decides whether a faster function helps the player. You can also allow visually equivalent changes or disclosed trade-offs.
+
 <p>
 <a href="../../actions/workflows/test.yml"><img alt="tests" src="../../actions/workflows/test.yml/badge.svg"></a>
 <img alt="license MIT" src="https://img.shields.io/badge/license-MIT-ff7a2e">
@@ -38,7 +40,7 @@ PCs. Yours will differ. That is why this skill measures.<br>
 
 | Metro Exodus Enhanced Edition, its own benchmark | Before | After | |
 |---|---|---|---|
-| **The patch, same picture** (Ultra) | 73.9 fps | **91.6 fps** | **+24%**, 1% low 51 to 61 |
+| **The patch, visually checked** (Ultra) | 73.9 fps | **91.6 fps** | **+24%**, 1% low 51 to 61 |
 | The patch at Extreme, tessellation and HairWorks on | 48.0 fps | 61.4 fps | +28%, 1% low 34 to 38 |
 | From Extreme with everything on to Ultra **with** the patch (looks a little different) | 48.0 fps | **91.6 fps** | **+91%** |
 | The same with two trades on top: thin reeds disappear | 48.0 fps | 102.1 fps | +113% |
@@ -46,6 +48,8 @@ PCs. Yours will differ. That is why this skill measures.<br>
 <sub>RTX 4060 laptop, 2560x1440, DLSS Balanced, ray tracing High, four to six runs a side. Not 10x. The benchmark draws 50 times the detail distance of the real game; for these numbers it was set to that of the game, on both sides.
 In the real level, standing at the lake: 82.8 to 101.7 fps. Nobody has played a whole evening with it yet: light may trail behind a moving torch or an opened door.
 [How to repeat it, every part, and what failed](skills/optimize-game/knowledge/games/metro-exodus-enhanced-edition.md).</sub>
+
+Metro reuses lighting and shadows between frames. These results cover visual checks only. Fast lighting changes can trail.
 
 You do not have to repeat the work. [Install the skill](#install), then tell your agent:
 

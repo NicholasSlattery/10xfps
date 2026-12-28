@@ -26,7 +26,7 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
    goal is reached, when each of the five most expensive steps was cured or measurably cannot be and the one broken thing was looked for, or when the user says stop.
    No final report, no "want me to continue?", no lower settings before that. Between two ideas you do not ask, you go on.
 2. **You will be timid.** You will leave out hidden grass for 1% and call the step cured. Trims are what is left when boldness failed. Each of the three dearest steps
-   gets a real replacement tried (`--cure replace` or `parallel`), and `fps hunt` must be answered. A failed replacement is a good day's work. An untried one is not.
+   gets a replacement, parallel implementation or replay-verified rewrite, and `fps hunt` must be answered. A failed replacement is a good day's work. An untried one is not.
 3. **You will be slow.** Every start of the game costs minutes and answers one question. In the lab one start answers dozens. **The first idea runs in the game
    within 15 minutes of the goal**, however crude. If you have started the game three times without the lab, you are doing it wrong.
 4. **You will go quiet.** The user sees their game open and close and does not know why. Send `fps status` at least every 10 minutes.
@@ -41,7 +41,7 @@ have to ask ("the opening ride plays once, about 4 minutes, nothing for you to d
    (what did others already fix?). A note on this game is listed? Read it first: `fps kb show <id>`. With network, `fps kb sync` before that.
 2. **Ask once, all together, only what the user has not said.** `fps options "<game>"` prints the question, with what is there already and how this PC differs from the one it was measured on. (*The choice*)
    It covers: use what others made, tune it for this machine, or find something new; the picture quality they want to play at; this PC or another one, such as a Steam Deck; where it feels worst
-   ("everywhere" means the busiest scene); which frame rate is enough. Add what fits: capped, is that on purpose? Multiplayer and no anti-cheat found: do you play it online? `fps preflight "<game>"` lists the rest: charger, recording, overlays, free memory. Once, now, not in the middle.
+   ("everywhere" means the busiest scene); which frame rate is enough, and which output differences they permit (`--fidelity` below). Add what fits: capped, is that on purpose? Multiplayer and no anti-cheat found: do you play it online? `fps preflight "<game>"` lists the rest: charger, recording, overlays, free memory. Once, now, not in the middle.
 3. **Set the goal.** `fps goal "<game>" --start <choice> --quality <quality> --complaint "<their words>"` writes the brief. Work from it, do not soften it. Without a goal, nothing
    can be measured or changed. Why it is worded that way: `references/delusional-goals.md`.
 4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once **in a borderless window**, ride through the level once (`fps lab tour`: where is it slowest, and what is dear there?), save the worst place (`fps lab spot`), and record the baseline (*Measuring*).
@@ -49,12 +49,12 @@ have to ask ("the opening ride plays once, about 4 minutes, nothing for you to d
 6. **Hunt.** `fps profile` over the bad spot, then `fps hunt`: one thread that does everything, an old library, a lock, a wait. Somebody may have replaced it already
    (`fps mods`, `fps radar --discover`, search for the library's name). Nobody did? Then you do.
 7. **Price everything.** `fps price`: what every step of a frame costs, on the processor and on the graphics card.
-8. **Down the list, from the top.** For each step: what if it were free? Worth it: how would it look if you wrote it new today? Try that, and the trims. Every idea, yours and
+8. **Down the list, from the top.** For each step: what if it were free? For a real bottleneck or recurring hitch follow *Exact rewrites* first, then any permitted approximations. Every idea, yours and
    your helpers', goes into the queue: `fps lab add`, then `fps lab run`. (*The lab*)
 9. **Prove** each winner with `fps lab prove`, put it in the books with `fps tried`. Then price and hunt again, and start new helpers with the new list: the order has changed.
 10. `fps quit-check`. Not passed? Back to 6. Out of ideas on a step? Read its shader or its code, look how other engines do that
    very step, search for "<engine> <pass name> optimization", `fps radar --discover`. Then try the kind of cure you find least likely.
-11. **Give it to the user.** Hold the set with `fps lab set`, prove it whole with `fps lab prove --everything`. `fps lab keep` (changed shaders go in too), `fps lab off`, `fps apply`, start the game once with it, read its log.
+11. **Give it to the user.** Hold the set with `fps lab set`, prove it whole with `fps lab prove --everything`. For exact proofs include each `--exact project/candidate` and `lab keep --verified-by NAME`. `fps lab keep` (changed shaders go in too), `fps lab off`, `fps apply`, start the game once with it, read its log.
    A winner that was built but never ran is not a result, and `fps report` refuses it. The log must say `used so far` for every key: `on but not used yet` is a part that does nothing.
    Then put back what you changed for measuring: caps, window mode, power mode. `fps lab off` lists it.
 12. **Then the trades** (*Trades*), then `fps compact` (disk space, estimate first), then `fps report` and the note (*Remembering*).
@@ -75,6 +75,21 @@ The knowledge base is a hub: what one person's agent found, the next one starts 
 
 **Another machine** (`--for steam-deck`, or `--for "gpu=Radeon RX 6600, vram=8, screen=1920x1080, hz=144"`): find the cures here, at that machine's resolution and quality. `fps pack` makes a zip with
 the finished patch and the steps for the user, `fps bench import ... --on steam-deck` reads what they recorded there. Until then every number is "on this PC", and `quit-check` stays closed.
+
+**Fidelity** is separate from the graphics preset. Save the user's limit with `fps goal ... --fidelity exact|visual|trade`. If unspecified, try exact first, then visual, and ask before any trade.
+
+- **Exact** permits only rewrites whose recorded return values, writes and observable effects match byte for byte on replay. Start clean with `--start own`. Missing evidence means unknown. Never promise identical frames or correctness on untested inputs.
+- **Visual** also permits visually equivalent output. Check stills and motion, especially newly visible surfaces, flashes and fast turns. Half-rate lighting and reused shadows require these tests. `--same-picture` means visually checked only.
+- **Trade** also allows considering disclosed differences. All existing trade locks, measurement and consent rules still apply. Never silently relax a choice.
+
+## Exact rewrites
+
+Read `references/exact-rewrites.md` before replacing a function or shader. Only for eligible offline games without anti-cheat. Identify the work that delays the frame, including the producer behind a wait. For a spike, replay the trigger cold and warm on both sides. Try preloading or caching identical results before rewriting a wait.
+
+1. `fps rewrite new "<game>" sort --step "grass sort" --target sort=1 --contract "input records and initial state, return count, sorted records, ordered events"`. Implement the game-specific capture adapter and reference. Keep captures private.
+2. Write competing candidates. Try better algorithms, memory layouts, SIMD and deterministic parallelism. Pick C, C++, Rust or another suitable implementation for CPU work and shader code for GPU work. A language change alone earns nothing.
+3. `fps rewrite run "<game>" sort --candidate fast --candidate simd`. Investigate every mismatch. Only matched candidates advance as exact. If the reference cannot be reproduced, record why. No exact claim for that step.
+4. Put the tested implementation behind the declared lab key. Rerun replay after edits. Test the winner, then `fps lab prove "<game>" --name sort1 --flip sort --exact sort/fast` and `fps tried "<game>" --step "grass sort" --cure rewrite --proof bench:sort1-off:sort1-on`. Use the winning adapter's actual name. Check hitches, lows and average FPS, discard regressions, reprice and repeat.
 
 ## The lab: ideas inside the running game
 
@@ -136,8 +151,7 @@ fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns
 | `batch` | many small jobs as one |
 | `no-wait` | take out the lock, the `Sleep`, the wait for the other side |
 
-Rewriting a whole system, replacing a renderer's pass or moving the game to a rebuilt engine is not only allowed, it is asked for: the three dearest steps stay open
-until one of the two bold kinds was tried on them. Being big is no reason against an idea. Being unmeasured is.
+For each of the three most expensive steps, attempt a full replacement, parallel implementation or replay-verified rewrite. A rewrite counts here only after a matching in-game benchmark.
 
 **Helpers** (if your user allows subagents): give each one question and the price list, and ask for bold answers: "replace this step altogether", "why is this on one thread?".
 Only you drive the game; their ideas go into the queue the moment they arrive. Each helper has a folder, writes `first.md` within 10 minutes, code to disk as it goes and `result.md` at the end; you

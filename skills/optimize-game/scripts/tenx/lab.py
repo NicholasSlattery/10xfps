@@ -115,7 +115,7 @@ def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finishe
 
 def build(where: Path, bits: int) -> tuple[Path, str]:
     """The newest build of patch.c. Every build has its own name, because the game keeps the old one open."""
-    b = patch.fingerprint(*patch.files(where), where / "tenx.h")
+    b = patch.fingerprint(*patch.build_inputs(where))
     dll = where / f"patch-{b}.dll"
     if not dll.is_file():
         patch.compile_patch(where, dll.name, bits, {"TENX_NAME": '"patch"', "TENX_BUILD": f'"{b}"', "TENX_LAB": ""})
@@ -522,13 +522,13 @@ def describe_tour(r: dict) -> str:
     return "\n".join(L + ["Work where it is slowest: let the user go there, and save it with `fps lab spot`. Prove the result there and in one more place."])
 
 
-def prove(game: str, name: str, runs: int, seconds: float, installed: list[str], scene: str, focus: bool = True, tell=lambda s: None, trade: bool = False, everything: bool = False, **wish) -> dict:
+def prove(game: str, name: str, runs: int, seconds: float, installed: list[str], scene: str, focus: bool = True, tell=lambda s: None, trade: bool = False, everything: bool = False, verify=None, **wish) -> dict:
     """The 3-run check without a restart: off on on off off on, each a run of its own, judged like any other runs. `everything`: all keys that are
     held against none of them, the number for the whole package."""
     s, where = state(game), folder(game)
     connect(s, where)
     if everything:
-        if not s["set"]:
+        if not s["set"] and not wish.get("shaders"):
             raise Fail("--everything means all held keys against none, and nothing is held: `fps lab set` first.")
         wish["flips"] = [f"{k}=0,{v}" for k, v in s["set"].items() if float(v)] + [x for x in wish.get("flips") or [] if x.partition("=")[0] not in s["set"]]
         s = {**s, "set": {}}
@@ -539,6 +539,7 @@ def prove(game: str, name: str, runs: int, seconds: float, installed: list[str],
             raise Fail(place + "\nGo back there, or name this place with --scene.")
         scene = s["spot"]["text"]
     items, sides, keys = wishes(where, **wish)
+    refs = verify(items) if verify else []
     if len(items) + len(holds(s)) > 16:
         raise Fail("At most 16 things at once, held values included.")
     focus = focus and not _ready_to_test(s, where)
@@ -561,6 +562,8 @@ def prove(game: str, name: str, runs: int, seconds: float, installed: list[str],
             if i == 0 and (moved := drifted(state(game) if not everything else s, m["avg_fps"])):
                 raise Fail("STOPPED after the first run, nothing was saved. " + moved)
             m.pop("trial")
+            if side:
+                m.update(fidelity="trade" if trade else "exact" if refs else "visual", replays=refs, whole=everything)
             bench.save(game, labels[side], m, scene, sorted(base + ([f"{x} (build {b})" for x in items] if side else [])), trade and bool(side))
     return bench.compare(game, *labels)
 

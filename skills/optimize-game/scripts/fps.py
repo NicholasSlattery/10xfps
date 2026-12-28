@@ -13,7 +13,7 @@ if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
 from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, games, github, goal, gpu, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
-                  live, look, mods, patch, profile, ready, scan, sensors, shader, storage, wiki, win)
+                  live, look, mods, patch, profile, ready, rewrite, scan, sensors, shader, storage, wiki, win)
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -146,6 +146,8 @@ def do_options(a):
 
 def do_pack(a):
     s = scan.scan(games.find(a.game))
+    if ledger.fidelity(s["name"]) == "exact":
+        raise Fail("Finished packages have no exact replay evidence.")
     device = choose.target(a.for_) if a.for_ else (ledger.read(s["name"])["goal"] or {}).get("target")
     if not device:
         raise Fail("For which machine? --for steam-deck, or --for \"gpu=..., screen=...\".")
@@ -170,12 +172,16 @@ def do_goal(a):
              "displays": [{"name": there["name"], "native": size, "max_hz": round(float(there.get("hz") or 60))}] if size else []}
         s = {**s, "resolution": []}
     hz = h["displays"][0]["max_hz"] if h["displays"] else None
-    b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps, start=a.start, chose=a.user_chose, quality=a.quality, target=o["for"])
+    fidelity = a.fidelity or old.get("fidelity")
+    if fidelity == "exact" and start in ("finished", "tuned") and o["patches"]:
+        raise Fail("Finished patches have no exact replay evidence. Use --start own for exact rewrites.")
+    b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps, start=a.start, chose=a.user_chose, quality=a.quality, target=o["for"], fidelity=fidelity)
     if start == "finished":
         text = goal.finished(s, b["chose"], b["quality"], o["patches"], o["fixes"], there)
-        return {"brief": text, "goal": b}, text
-    text = goal.brief(s, h, found, b["complaint"], a.times, bench.LIMITS.get(limit_of(s["name"])), ME, ask_wiki(s["name"], s["appid"]), b["fps"] if a.fps else None, b["quality"], start or "",
-                      o["differences"] + [f"Idea: {x}" for x in o["hints"]] + [f"Idea, if {x}: {y}" for x, y in o["if_so"]], there)
+    else:
+        text = goal.brief(s, h, found, b["complaint"], a.times, bench.LIMITS.get(limit_of(s["name"])), ME, ask_wiki(s["name"], s["appid"]), b["fps"] if a.fps else None, b["quality"], start or "",
+                          o["differences"] + [f"Idea: {x}" for x in o["hints"]] + [f"Idea, if {x}: {y}" for x, y in o["if_so"]], there)
+    text += "\nOutput requirement: " + (fidelity or "exact first, then visually equivalent. Ask before trades") + "."
     return {"brief": text, "goal": b}, text
 
 
@@ -190,6 +196,8 @@ def do_wiki(a):
 
 def do_install(a):
     s = scan.scan(games.find(a.game))
+    if ledger.fidelity(s["name"]) == "exact":
+        raise Fail("This finished patch has no exact replay evidence. Use the verified lab build.")
     r = ready.install(s, a.name)
     L = [f"{r['name']} is in {s['name']}, with {', '.join(f'{k}={v}' for k, v in r['values'].items())}.", *(f"  {x}" for x in r["proof"])]
     if r["version"] == "moved":
@@ -319,6 +327,10 @@ def do_apply(a):
     if not a.dry_run:
         ledger.need_goal(s["name"], a.game)
         ledger.touch(s["name"])
+        if ledger.fidelity(s["name"]) == "exact" and not a.as_chosen:
+            if a.ini or trade:
+                raise Fail("Exact mode excludes settings changes and trades after the baseline.")
+            rewrite.check_install(s, a.name, a.put)
         if a.as_chosen:
             if trade or a.put:
                 raise Fail("--as-chosen is for the game's own quality settings (--ini), and nothing else in the same step.")
@@ -545,6 +557,28 @@ def share_of_frame(name: str, step: str) -> float | None:
     return None
 
 
+def do_rewrite(a):
+    s = scan.scan(games.find(a.game))
+    patch.allowed(s)
+    ledger.need_goal(s["name"], a.game)
+    try:
+        if a.what == "new":
+            r = rewrite.new(s, a.project, a.step, a.target, a.contract)
+            return r, (f"Project: {r['folder']}\nRecord completed calls with capture.h, then implement original.py and fast.py. "
+                       "Read references/exact-rewrites.md. Only run trusted local adapters.")
+        if a.what == "run":
+            r = rewrite.run(s, a.project, a.candidate, a.seed, a.count, a.rounds, a.timeout)
+        else:
+            d = rewrite.directory(s["name"], a.project)
+            rewrite.project_info(s, d)
+            r = rewrite.read(d / "report.json")
+            if r["fingerprint"] != rewrite.fingerprint(d):
+                raise Fail("Stale replay. Run rewrite run again.")
+        return r, rewrite.describe(r)
+    except OSError as e:
+        raise Fail(f"Cannot read or write the replay project: {e}") from e
+
+
 def do_lab(a):
     if a.what == "selftest":
         r = lab.selftest(lambda x: print(x, file=sys.stderr, flush=True), a.api, a.bits, "warp" if a.warp else "hw")
@@ -559,6 +593,8 @@ def do_lab(a):
     if a.what == "new":
         s = scan.scan(g)
         patch.allowed(s)
+        if a.ready and ledger.fidelity(name) == "exact":
+            raise Fail("Start a clean lab for exact rewrites.")
         if not lab.tested():
             do_lab(argparse.Namespace(what="selftest", api="d3d11", bits=64, warp=False))
         r = lab.new(s, a.proxy, False if a.no_timer else None, a.ready, not a.let_it_pause)
@@ -615,20 +651,35 @@ def do_lab(a):
         r = lab.set_values(name, a.values, a.reset)
         return r, "Held now: " + (", ".join([f"{k}={v}" for k, v in r["set"].items()] + [f"{k} at {v.split()[1]} during every test" for k, v in r["hold"].items()]) or "nothing, all keys are as in patch.ini") + ("" if a.values or a.reset else ". (--reset lets go of everything)")
     if a.what == "prove":
-        if not (a.trade or a.same_picture):
+        mode = ledger.fidelity(name)
+        if mode == "exact" and not a.exact:
+            raise Fail("Exact mode needs --exact project/candidate.")
+        if a.trade and (mode in ("visual", "exact") or a.exact or a.same_picture):
+            raise Fail("A trade conflicts with the chosen output requirement.")
+        if not (a.trade or a.same_picture or a.exact):
             raise Fail("Is the picture the same with it? `lab look` and your own eyes say so. Then: --same-picture, or --trade \"<what gets worse>\".")
         before = sorted(f"{x['name']} ({x['id'][:15]})" for x in installed(name) if x["name"] != "lab")
         a.name = a.name or time.strftime("proof-%m%d-%H%M")
-        lab.prove(name, a.name, a.runs, a.seconds, before, a.scene or "", not a.background, lambda x: print(x, file=sys.stderr, flush=True), bool(a.trade) or any(m.get("trade") for m in installed(name)), a.everything, **wish(a))
+        trade = bool(a.trade) or any(m.get("trade") for m in installed(name))
+        if trade and (a.exact or mode in ("exact", "visual")):
+            raise Fail("Undo the installed trade before this comparison.")
+        def verify(items):
+            return rewrite.evidence(scan.scan(g), a.exact, rewrite.enabled(items))
+        lab.prove(name, a.name, a.runs, a.seconds, before, a.scene or "", not a.background, lambda x: print(x, file=sys.stderr, flush=True), trade, a.everything, verify=verify if a.exact else None, **wish(a))
         return do_bench(argparse.Namespace(what="compare", game=a.game, before=f"{a.name}-off", after=f"{a.name}-on"))
     if a.what == "look":
         r = lab.look(name, **wish(a))
         return r, f"Picture with the change: {r['verdict'].upper()}. {r['why']}\n  look yourself: {r['shots']['A'][0]}\n                 {r['shots']['B'][0]}\n  heatmap: {r['heatmap']}\n" + "\n".join(r["notes"])
     if a.what == "keep":
-        r = lab.to_patch(scan.scan(g), a.name, dict(x.split("=", 1) if "=" in x else (x, "1") for x in a.values), a.shader)
+        s = scan.scan(g)
+        values = dict(x.split("=", 1) if "=" in x else (x, "1") for x in a.values)
+        refs = rewrite.for_keep(s, values, a.shader, a.verified_by or "") if a.verified_by or ledger.fidelity(name) == "exact" else []
+        r = lab.to_patch(s, a.name, values, a.shader)
+        if refs:
+            rewrite.receipt(name, r, refs)
         return r, (f"Built {r['dll']}, build {r['build']}. This is the patch on its own, without the lab.\n"
                    + (f"Nothing calls {', '.join(r['unused'][:8])}. Forgotten in install()?\n" if r["unused"] else "") +
-                   "Same picture? `lab look` says so, or it does not. If not, it is a trade: add --trade to `apply`.\n"
+                   ("Exact on recorded fields only. Check the integrated result in motion.\n" if refs else "Check stills and motion. Disclose any permitted trade with --trade.\n") +
                    f"Install it: close the game, then\n  {ME} lab off \"{a.game}\"\n  {ME} apply \"{a.game}\" --name {a.name} --put \"{r['dll']}\" --put \"{r['ini']}\" --leaves {a.name}.log\n"
                    f"Start the game once more and go to the spot: {a.name}.log must say build {r['build']}, no NOT active, and \"on but not used yet: none\".")
     if a.what == "off":
@@ -961,6 +1012,7 @@ def main(argv=None) -> int:
     c.add_argument("--times", default="10x")
     c.add_argument("--fps", type=float, help="the frame rate to reach; without it, what the screen can show")
     c.add_argument("--quality", choices=choose.QUALITY, help="the picture quality the user wants to play at; set before the first measurement")
+    c.add_argument("--fidelity", choices=["exact", "visual", "trade"], help="strictest allowed difference: exact replay only, visually equivalent, or disclosed trades")
     c.add_argument("--start", choices=list(choose.STARTS), help="what the user chose: " + "; ".join(f"{k} = {v}" for k, v in choose.STARTS.items()))
     c.add_argument("--user-chose", metavar="WORDS", help="with --start finished: their own words")
     c.add_argument("--for", dest="for_", metavar="MACHINE", help="it is for another machine: steam-deck, or \"gpu=..., vram=8, screen=1920x1080, hz=144\"")
@@ -1026,6 +1078,22 @@ def main(argv=None) -> int:
     c.add_argument("--told", metavar="TEXT", help="what you told the user before this start: how long, what they will see, what to do")
     c = cmd("stop", do_stop, "ask the game to close, the polite way; never by force")
     c.add_argument("game")
+    c = cmd("rewrite", do_rewrite, "capture and replay a function or shader offline before testing in the lab")
+    b = c.add_subparsers(dest="what", required=True)
+    for name in ("new", "run", "show"):
+        x = b.add_parser(name, parents=[common])
+        x.add_argument("game")
+        x.add_argument("project", help="short lower-case name")
+        if name == "new":
+            x.add_argument("--step", required=True, help="price list entry or hitch description")
+            x.add_argument("--target", required=True, help="lab key=value or shader:hash")
+            x.add_argument("--contract", required=True, help="what input, return value, writes and effects mean")
+        if name == "run":
+            x.add_argument("--candidate", action="append", required=True, help="trusted local adapter name without .py, repeat for alternatives")
+            x.add_argument("--seed", type=int, default=1)
+            x.add_argument("--count", type=int, default=128)
+            x.add_argument("--rounds", type=int, default=5)
+            x.add_argument("--timeout", type=int, default=30, help="seconds per worker")
     c = cmd("lab", do_lab, "keep the game open and try ideas inside it: change, build, compare on against off, about 15 seconds each")
     b = c.add_subparsers(dest="what", required=True)
     for name, text in (("new", "put the lab into the game (undo: lab off)"), ("try", "one idea: flips it on and off while the game runs, and says what it gives"),
@@ -1069,6 +1137,7 @@ def main(argv=None) -> int:
             x.add_argument("--whole", action="store_true", help="with --free --flip: this key leaves out the entire graphics step, not a part of it")
             x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
         if name == "prove":
+            x.add_argument("--exact", action="append", metavar="PROJECT/CANDIDATE", help="one passing replay per key or shader")
             x.add_argument("--name", help="the runs are saved as <name>-off and <name>-on")
             x.add_argument("--scene", help="the exact spot; without it, the saved one, and the picture must fit it")
             x.add_argument("--everything", action="store_true", help="all keys that are held against none of them: the number for the whole package")
@@ -1086,6 +1155,7 @@ def main(argv=None) -> int:
         if name in ("set", "keep"):
             x.add_argument("values", nargs="*", metavar="KEY=VALUE")
         if name == "keep":
+            x.add_argument("--verified-by", help="name of the winning whole-package lab proof with exact replays")
             x.add_argument("--name", required=True)
             x.add_argument("--shader", action="append", default=[], metavar="HASH", help="changed shaders that go into the patch; `all` = everything in the replace folder")
     x = b.add_parser("selftest", parents=[common], help="does the lab work on this PC? tries it on two pretend games")
@@ -1240,6 +1310,8 @@ def main(argv=None) -> int:
         return 1
     print(json.dumps(data, indent=1, ensure_ascii=False) if a.json else text)
     remind(a)
+    if a.cmd == "rewrite" and a.what == "run" and not any(x["matched"] for x in data["candidates"]):
+        return 1
     return 0
 
 

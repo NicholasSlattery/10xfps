@@ -187,8 +187,13 @@ def cl(folder: Path, src: str, out: str, bits: int, defines: dict | None = None,
 
 
 def files(folder: Path) -> list[Path]:
-    """Everything of yours that goes into a build: patch.c, and what helpers left in parts/."""
+    """C translation units scanned for patch keys and install functions."""
     return [folder / "patch.c", *sorted((folder / "parts").glob("*.c"))]
+
+
+def build_inputs(folder: Path) -> list[Path]:
+    """Include local headers and native dependencies in the build ID. Linking stays explicit in C."""
+    return [folder / "patch.c", *sorted(p for p in (folder / "parts").rglob("*") if p.is_file()), folder / "tenx.h"]
 
 
 def let_live(dll: Path, seconds: float = 0) -> None:
@@ -292,7 +297,7 @@ def build(folder: str, name: str = "") -> dict:
     if not (folder / "patch.c").is_file():
         raise Fail(f"No patch called {name!r}. Start one with `fps patch new`.")
     proxy, bits = (folder / "target.txt").read_text("utf-8").split()
-    b = fingerprint(*files(folder), folder / "tenx.h", folder / "shaders.inc")
+    b = fingerprint(*build_inputs(folder), folder / "shaders.inc")
     dll = compile_patch(folder, f"{proxy}.dll", int(bits), {"TENX_NAME": f'"{name}"', "TENX_BUILD": f'"{b}"'})
     let_live(dll)
     return {"unused": unused(folder)[0], "dll": str(dll), "ini": str(folder / f"{name}.ini"), "proxy": proxy, "bits": int(bits), "name": name, "build": b}

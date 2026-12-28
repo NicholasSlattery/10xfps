@@ -237,6 +237,7 @@ def text(o: dict, me: str, arg: str, device: str = "") -> str:
     q.append(f"{n + 1}. " + (f"It is for {o['for'].get('name')}: can they run something there and copy files over? Only a measurement there is a result." if o["for"] else
                               f"Is it for this PC, or for another one ({', '.join(d['title'] for d in devices())}, a friend's PC)?   [--for ...]"))
     q.append(f"{n + 2}. Where does it feel worst? And which frame rate would be enough? Without an answer it is what the screen can show: {m.get('hz', 'unknown')} Hz.   [--complaint ... --fps ...]")
-    q += ["", "Then:", f"  {me} goal \"{arg}\" --quality <...>" + (" --start <...>" if o["something"] else "") + (f" --for \"{device}\"" if device else "") + " --complaint \"<their words>\"",
+    q.append(f"{n + 3}. Which changes may we keep? Exact on replayed outputs only, visually equivalent after checking motion, or disclosed trade-offs too?   [--fidelity exact|visual|trade]")
+    q += ["", "Then:", f"  {me} goal \"{arg}\" --quality <...> --fidelity <...>" + (" --start <...>" if o["something"] else "") + (f" --for \"{device}\"" if device else "") + " --complaint \"<their words>\"",
           "They cannot answer now (asleep, away)? " + ("--start tuned " if o["something"] else "") + "--quality \"as it is\", and say in the first status that you chose that for them."]
     return "\n".join(L + q)

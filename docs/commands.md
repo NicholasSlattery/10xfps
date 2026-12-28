@@ -13,6 +13,7 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `options` | what is there for this game already, how your PC differs from the one it was measured on, and what your agent should ask you; `--for steam-deck` for another machine |
 | `pack` | a finished patch as a zip for another machine, with the steps in it |
 | `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books |
+| `rewrite new / run / show` | [Capture and replay](../skills/optimize-game/references/exact-rewrites.md) real calls, compare implementations byte for byte and time the survivors. Set allowed differences with `goal --fidelity exact\|visual\|trade`. |
 | `hunt` | where could the one broken thing sit? One thread that does everything, an old library, a lock, a wait |
 | `lab new / try / look / prove / keep / off` | ideas inside the running game: flip a patch, a value, a shader or a whole graphics step on and off, and see what it gives |
 | `lab add / queue / run / drop` | a list of ideas, the most promising tested first, risky ones last; goes on where it stopped after a crash |

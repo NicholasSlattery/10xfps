@@ -13,7 +13,7 @@ source: own measurements, 3 or more runs a side for the tables under Before and 
 ## What to do to get more fps
 1. **In the menu** (or `user.cfg`): quality Ultra instead of Extreme (`r_quality_level 3`), tessellation off (`r_dx11_tess 0`), HairWorks off (`r_fur 0`), DLSS on Balanced. This changes the picture a little and gives the most.
    HairWorks off also removes a hitch of about 100 ms when the first furry animal appears.
-2. **The patch**, with the same picture: close the game, `fps install "Metro Exodus Enhanced Edition"`, start the game, load a level, quit, and run the same command again. The second round adds the light part: its seven
+2. **The patch** (visually checked, excludes exact mode). Close the game, `fps install "Metro Exodus Enhanced Edition"`, start the game, load a level, quit, and run the same command again. The second round adds the light part: its seven
    shaders are made from your own copy of the game and never shipped. (Going from Ultra to Extreme or back later: play once, run it again.) It needs Windows and Microsoft's free C++ Build Tools (several GB). It puts one DLL and one ini next to the exe, and `fps undo` takes them out.
 3. **Still not enough?** Two trades wait in `metro-exodus.ini`, both off. `engine_tsr=1` swaps DLSS for the engine's own upscaler: thin reeds vanish and their heads float in the air. `fog_half=1` lets the fog rest while you stand still.
 
@@ -29,7 +29,7 @@ The game's own benchmark, so that everybody can repeat it. RTX 4060 laptop, wind
 | Ultra, tessellation and HairWorks off | 73.9 fps | **91.6 fps (+24%)** | 102.1 fps (+38%) |
 | Extreme, tessellation and HairWorks on | 48.0 fps | **61.4 fps (+28%)** | not measured |
 
-**All of it together**, from Extreme with everything on to Ultra with the patch: 48.0 to 91.6 fps, +91%. With the trades as well: 102.1 fps, +113%. The patch does not change the picture, the step from Extreme to Ultra and the trades do.
+**All of it together**, from Extreme with everything on to Ultra with the patch: 48.0 to 91.6 fps, +91%. With the trades as well: 102.1 fps, +113%. The patch changes when shadows and light update. See the visual checks below. The step from Extreme to Ultra and the trades also change the picture.
 Slowest moments, average of the lowest 1%: Ultra 50.7 to 60.6 fps (+20%), with the trades 65.4. Extreme 33.6 to 37.8 (+12%).
 
 **The benchmark was made like the real game first.** Its map sets the detail distance `r_lod` to 50, the game itself uses 1. Of the engine's settings compared in both, it was the only one that differs. `real_detail=1` sets it to 1, on both sides

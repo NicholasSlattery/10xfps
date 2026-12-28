@@ -16,7 +16,7 @@ MINE = ("knowledge", "lab", "patches")  # written by the user or their agent: th
 WHAT = {"downloads": "downloaded fixes (can be fetched again)", "packs": "patches packed for another machine (can be made again)", "recordings": "raw recordings (the results are kept)",
         "pictures": "screenshots and heatmaps", "cache": "PCGamingWiki pages and other things looked up", "old builds": "earlier builds of patches", "old backups": "backups of changes already undone",
         "backups": "backups that make undo work", "tools": "tools you still use", "programs": "PresentMon and Butteraugli",
-        "results": "benchmark results and profiles", "patches": "engine patches you wrote", "lab": "the lab: your patches in work and what every try gave", "notes": "your notes and the shared ones"}
+        "results": "benchmark results and profiles", "patches": "engine patches you wrote", "lab": "the lab, including private replay captures, adapters and reports", "notes": "your notes and the shared ones"}
 
 
 def size(path: Path) -> int:
