@@ -103,9 +103,9 @@ def _decode(raw: bytes) -> tuple[str, str]:
 
 
 def apply(scan: dict, name: str, puts: list[str], inis: list[str], dry: bool = False, no_anticheat: bool = False,
-          leaves: list[str] | None = None) -> dict:
+          leaves: list[str] | None = None, trade: str = "") -> dict:
     """puts: 'source=destination' (relative destinations start at the exe's folder). inis: 'file::section::key=value'.
-    leaves: patterns of logs and caches the fix will write next to the exe, so undo can take those along."""
+    leaves: patterns of logs and caches the fix will write next to the exe, so undo can take those along. trade: what the picture loses, if it does."""
     for x in leaves or []:
         if Path(x).suffix.lower() not in JUNK or re.search(r"[\\/]|^\*\.", x) and x != "*.dxvk-cache":
             raise Fail(f"--leaves {x!r}: give a plain file pattern such as 'Game_d3d9.log' or '*_d3d9.log' ({', '.join(sorted(JUNK))}).")
@@ -143,6 +143,7 @@ def apply(scan: dict, name: str, puts: list[str], inis: list[str], dry: bool = F
 
     storage.room(sum(t.stat().st_size for t, _ in plan if t.is_file()))
     m = _new(scan["name"], name, "apply")
+    m["trade"] = trade
     m["made"] = sorted({str(d) for t, _ in plan for d in t.parents if not d.exists()})
     m["leaves"] = [[str(base), leaves, [p.name for x in leaves for p in base.glob(x)]]] if leaves else []
     _save(m)
@@ -223,10 +224,10 @@ def record(game: str, name: str, kind: str, **more) -> dict:
 update = _save
 
 
-def manual(game: str, what: str, was: str, now: str) -> dict:
+def manual(game: str, what: str, was: str, now: str, trade: str = "") -> dict:
     """A setting changed by hand, in a menu or a driver panel. Undo cannot press the button, but it can say what to press."""
     m = _new(game, what, "manual")
-    m.update(was=was, now=now)
+    m.update(was=was, now=now, trade=trade)
     _save(m)
     return m
 

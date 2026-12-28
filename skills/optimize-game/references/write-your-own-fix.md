@@ -1,6 +1,7 @@
 # Write your own engine fix
 
-For single-player games without anti-cheat, on a copy the user owns. When the limit is `cpu`, and for hitches always.
+For single-player games without anti-cheat, on a copy the user owns. Whatever the limit is: hitches are nearly always code, a slow processor side is
+code, and what the graphics card does each frame was decided by code too.
 
 Agents have done this and shipped it:
 
@@ -23,7 +24,8 @@ Record the bad scene only, 20 to 30 seconds. Start with the built-in one; it nee
 - Names like `Game.exe+0x1234` are addresses, because most games ship without symbols. Middleware DLLs (PhysX, HairWorks, FMOD) do
   export names, and that is often where the answer is. Look for text near the function: file names, error messages.
 - Compare a profile of the hitch with one of a quiet stretch. What appears only in the first is the suspect.
-- Is the hitch gone with one feature off? Then you know whose code it is. Use settings as a **detective**, not as the cure.
+- Is the hitch gone with one feature off? Then you know whose code it is. Use settings as a **detective**, not as the cure
+  (`fps lab try --mem` flips them without a restart).
 
 Need more:
 - **Windows Performance Recorder/Analyzer** (free, no injection): CPU Usage (Sampled) for hot code, CPU Usage (Precise)
@@ -60,37 +62,98 @@ Fixes for the first two were built. The new sort was 10 times faster in the test
 measurable gain**, neither at the user's settings (graphics card at its power and heat limit) nor at 720p (76 against 72 to 75 fps, inside the
 spread). They were taken out again. A cheaper function only helps when that thread is what the frame waits for.
 
+Later, with a price list of the graphics card's side: sun shadows 3.1 to 3.4 of about 11 ms, G-buffer 2.6 to 3.5, DLSS 1.5, denoiser 0.7 to 0.8, ray tracing
+structures 0.6. Drawing the far shadow levels in turns gave 76.5 -> 85.3 fps, flipped inside one run (explored, not proven with 3 runs). That
+list should have been made first.
+
 The lesson of row three: the thread that waits is not the guilty one. Look at what the *others* did in the same milliseconds.
 
 **Replacing a whole function safely:** find it by a byte pattern that occurs once, check that its caller points to it, write a jump to yours.
 Test yours against the original method on thousands of random inputs *before* it goes near the game: same result, and how much faster.
 
-## 2. Prove the idea cheaply
-Before building anything, make the suspected cost disappear in the crudest way (skip the call, return early, one NPC
-instead of forty). If fps does not move, the profile was misread. Go back to 1.
+## 2. Open the lab
+`fps lab new "<game>"` puts a small loader next to the exe (a stand-in for a DLL the game loads anyway). Everything else lies in
+`~/.10xfps/lab/<game>/`, outside the game. Start the game once. From now on it stays open:
 
-## 3. Patch in memory, never on disk
-`fps patch new "<game>" --name <fix>` writes the skeleton: a proxy DLL with everything below already in it.
-- **Native:** a proxy DLL the game already loads (`version.dll`, `dinput8.dll`, `winmm.dll`, `d3d9.dll`; the scan shows
-  its imports) or an `.asi` with Ultimate ASI Loader. Hook with MinHook or safetyhook. Match the game's bits.
+| You do | The lab does | Takes |
+|---|---|---|
+| edit `patch.c`, `fps lab try ... --flip my_key` | builds it, loads it into the running game, turns the old one off, flips your key off-on-on-off-off-on ... | build under 1 s, verdict 5 to 20 s |
+| `--mem 0x164f280:f=25,12.5` | writes a value per side, puts it back if the game overwrites it, restores it afterwards | 5 to 20 s |
+| `--code 0x1234=C3` | makes a function return at once. Only for functions that give nothing back | 5 to 20 s |
+| `--skip 4096x4096` / `--skip <shader hash>` / `--skip rays` | leaves those graphics steps out (Direct3D 12) | 5 to 20 s |
+| `--shader <hash>` | runs your version of a shader on side B (Direct3D 12) | 5 to 20 s |
+| `fps lab look ...` | photographs the same spot off and on, Butteraugli compares | 6 s |
+| `fps lab prove ...` | 3 runs a side, in turns, every frame recorded | 6 x 30 s |
+| `fps lab set key=1` | holds it, so that somebody can play with it | at once |
+
+Both sides see the same place at the same temperature, which two starts of a game never do. The user must stand still, or play a
+part that repeats. Results carry the build's number: an old build can never pass for a new one.
+
+It counts frames in Direct3D 9, 10, 11, 12 and OpenGL. **Vulkan**: call `frame_done()` in `patch.c` from something that runs once per frame.
+Something the lab cannot hot-swap (code that runs only while loading)? Then a restart is right. Write *all* such ideas first, one key each, and
+let one start answer them.
+
+### Price list
+- Processor: `fps profile "<game>" --label city`, then `fps price "<game>" --profile city --fps <fps while recording>`.
+- Graphics card, 64-bit Direct3D 12: `fps price "<game>" --gpu`. More detail: `fps gpu <lab folder's name> --detail` with shader hashes, `--only 4096x4096`.
+- Graphics card, everything else: RenderDoc, PIX or Nsight (big installs, ask first), or leave passes out one by one in `patch.c` and read the
+  difference. Then `fps price --gpu-steps "shadows=2.4" "fog=1.1" --fps 60 --source RenderDoc`.
+
+### What if it were free?
+Make the suspect disappear in the crudest way before you write a cure. The picture may break, that is fine for ten seconds; tell the user.
+- fps does not move: the profile was misread, or something else is waiting next to it. Next step. You just saved a day.
+- It moves: now you know the most that any cure can give. Write that number down (`--step` does).
+
+### Then the cure
+Go through the kinds of cure in SKILL.md, and take a *different kind* when one fails. What usually fits:
+
+| Step | First idea | Second |
+|---|---|---|
+| shadow maps of a sun with several levels | `reuse`: draw far levels in turns, every 2nd to 8th frame | `skip-hidden`: leave out casters smaller than a pixel of the map |
+| ambient occlusion, reflections, fog, light shafts | `half-rate` with an upscale that keeps edges | `rewrite`: fewer samples, better spread over frames |
+| denoiser, blur, post filters | `rewrite`: split into rows and columns, half precision, fewer reads | `move` to async compute |
+| ray tracing structures | `reuse`: refit instead of rebuild, distant ones in turns | `skip-hidden`: leave out what no ray can reach |
+| G-buffer, vegetation, hair | `skip-hidden`: triangles smaller than a pixel, things behind walls | `batch`: one draw for many |
+| crowds, AI, animation | `half-rate` with distance | `move`: spread over threads |
+| sorting, culling, searching | `cache` the key, or keep last frame's order | `replace` by radix sort, a grid, a table |
+| allocations, locks | `replace` the allocator | `no-wait`: a lock per thread |
+| streaming, shader compilation | `move` to loading time | `cache` on disk |
+
+### Tools inside patch.c (`tenx.h`)
+- `on("key")`, `amount("key")`: ask them **inside** your function, every time. Then the lab can flip them. Never wrap the installation in `if (on(...))`.
+- `detour("key", address, "expected bytes", n, mine, &real)`: replaces a function. `fps code "<game>" 0x1234` prints this line ready to use.
+- `hook_import(module, "KERNEL32.dll", "Sleep", mine)`: returns the original. `find(module, "48 8B ?? 74")`: a place by its bytes, if there is exactly one.
+- `patch("key", address, "expected", "new", n)`: other bytes, follows its key by itself. A name with `+` in front stays in place in both sides, for
+  hooks that ask `on()` themselves.
+- `now_ms()`, `say("...")`: time it, and write it to the log.
+- Keys asked only once, when the game starts, cannot be flipped. The lab says `NEVER RUN` when nothing asked during the test.
+
+### Find the place
+- `fps live "<game>" --text r_shadow_dist`: where a setting's name stands, which code uses it, and the values in its table. Old engines keep hundreds of
+  settings that no menu shows.
+- No name? `fps live --find 60`, change it in the game's menu, `fps live --find 75 --again`, until few are left. Then `lab try --mem`.
+- `fps code "<game>" 0x1234 --callers`: the function, and who calls it.
+- `fps shader show "<game>" <hash>`: a shader as text. (Saving them: `dump=1` in the lab folder's `loader.ini`, one start.) Write yours in HLSL with the same
+  registers, `fps shader build`, `lab try --shader`.
+- Packed games (Denuvo and others) show nonsense in the file. Read them while they run.
+
+### Crashed?
+`fps crash "<game>"`: what, where, who called it, and whether your patch is in the chain. `fps lab status` has the last errors too. Take the newest change
+out, start once, and only then guess. Do not try a second new idea on top of a crash.
+
+## 3. The patch that stays
+`fps lab keep "<game>" --name <fix> key=1` builds `patch.c` as a DLL of its own; `fps lab off`; `fps apply` installs it with an undo. For games where the lab cannot
+go: `fps patch new` and `fps patch build` make the same thing by hand.
+- **Native:** the DLL stands in for one the game already loads (`version.dll`, `dinput8.dll`, `winmm.dll`; the scan shows its imports).
 - **Unity Mono:** BepInEx + Harmony. **Unity IL2CPP:** BepInEx 6. **.NET/XNA:** Harmony or MonoMod.
 
 Every patch must:
-1. find its spot by byte pattern and **check the bytes are the expected ones**. If not, skip that patch and log it;
+1. find its spot by byte pattern or address and **check the bytes are the expected ones**. If not, skip that patch and log it;
 2. have its own on/off key in an `.ini`, on by default only if measured;
-3. write one log line saying whether it is active;
+3. write one log line saying whether it is active, and its build;
 4. leave the game's files untouched, so deleting the DLL removes it.
 
-## When the graphics card is the limit
-Average fps then needs cheaper GPU work. Harder without source code, and honest results are often "nothing found". In order:
-1. **Find the expensive pass.** NVIDIA Nsight Graphics or Microsoft PIX show the milliseconds of each. RenderDoc cannot show ray
-   tracing. These are big installs: ask first.
-2. **Switch passes off one by one.** ReShade's add-on interface (BSD, `crosire/reshade`, the build with full add-on support) lets a
-   small DLL see every pipeline as it is created, skip single draws and dispatches, and hand in changed shader code
-   (`create_pipeline`, `draw`, `dispatch`, `dispatch_rays`). Skip a pass: how many ms come back, and is anything missing?
-3. **Look for waste**: a pass that draws what another covers, full resolution where half looks the same (check with `fps look`),
-   tessellation far past the pixel size, work for things off screen, one done twice.
-4. Heat counts: a laptop card at its power or temperature limit gets faster when it wastes less anywhere.
+After installing it, one look: does the log say *active*, with the right build, and is the frame rate the one `lab prove` found?
 
 ## 4. Prove it is right, not just fast
 - Run the original and your version side by side on the same input and compare the results. Then break your version on
@@ -99,7 +162,7 @@ Average fps then needs cheaper GPU work. Harder without source code, and honest 
 - Physics and scripts often depend on the frame rate. Check jumps, doors, timers and cutscenes at the new speed.
 
 ## 5. Measure and ship
-`fps bench compare` with each patch on and off. Drop those that do not reach **better**. Then a repo with source, build
+Only what `fps lab prove` or `fps bench compare` calls **better** stays. Then a repo with source, build
 steps, SHA-256 of the release, supported game versions, the ini keys, how to remove it. And a note in the knowledge base.
 
 Do not publish game code, decompiled sources or game files. Do not remove copy protection. If it works, tell the game's

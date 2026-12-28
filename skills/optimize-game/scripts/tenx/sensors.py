@@ -116,6 +116,10 @@ class Watch:
         if one("free_mb"):
             out["free_ram_mb"] = round(min(one("free_mb")))
         if self.nv:
+            for r in self.nv:  # some laptop drivers report nonsense while the card sleeps
+                if (r["power.draw"] or 0) > 1.6 * (r["enforced.power.limit"] or 1e9):
+                    r["power.draw"] = None
+
             def nv(k):
                 return [r[k] for r in self.nv if r[k] is not None]
             why = {name: round(sum(int(r[NV[-1]] or 0) & bit > 0 for r in self.nv) / len(self.nv), 2) for bit, name in REASONS.items()}
@@ -134,10 +138,11 @@ def describe(s: dict) -> str:
     L, idle = [], []
     g, c = s.get("gpu") or {}, s.get("cpu") or {}
     if g:
-        L.append(f"Graphics card: {g['busy']:.0f}% busy" + (f", {g['watts']:.0f} W" + (f" of {g['watts_allowed']:.0f} W allowed" if g.get("watts_allowed") else "")
-                 + f", {g['mhz']:.0f} of {g['mhz_max']:.0f} MHz, {g['temp_c'][0]:.0f} C (peak {g['temp_c'][1]:.0f}), memory {g['memory_mb'][0]:.0f} of {g['memory_mb'][1]:.0f} MB"
-                 if g.get("watts") and g.get("mhz") else ""))
-        if g.get("held_back_by"):
+        watts = f", {g['watts']:.0f} W" + (f" of {g['watts_allowed']:.0f} W allowed" if g.get("watts_allowed") else "") if g.get("watts") else ""
+        rest = (f", {g['mhz']:.0f} of {g['mhz_max']:.0f} MHz, {g['temp_c'][0]:.0f} C (peak {g['temp_c'][1]:.0f}), memory {g['memory_mb'][0]:.0f} of {g['memory_mb'][1]:.0f} MB"
+                if g.get("mhz") else "")
+        L.append(f"Graphics card: {g['busy']:.0f}% busy{watts}{rest}")
+        if g.get("held_back_by") and g["busy"] >= 50:  # a card with nothing to do is not held back
             L.append("  held back by: " + ", ".join(f"{k} {v:.0%} of the time" for k, v in g["held_back_by"].items()))
         if g["busy"] < 85:
             idle.append(f"the graphics card ({100 - g['busy']:.0f}% unused: the CPU or a wait is the limit)")

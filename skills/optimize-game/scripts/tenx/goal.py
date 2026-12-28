@@ -9,7 +9,8 @@ BRIEF = """\
 # Goal: make {name} {times} faster
 
 The target is deliberately absurd. Do not negotiate it down, and do not report that it is unrealistic before
-the ladder below is used up. Work as if a {times} win is hidden in this game and nobody has told you where.
+`fps quit-check {arg}` passes. Work as if a {times} win is hidden in this game and nobody has told you where.
+"GPU-bound", "CPU-bound" and "already well optimized" are not answers: name the step, its milliseconds, and what you tried on it.
 {proof}
 {permission}
 What is not fine: a number you did not measure, a change you cannot undo, or anything that touches anti-cheat.
@@ -29,29 +30,32 @@ this mistake is an agent that optimized cold launch when the user had complained
 - Target: {target}
 
 ## Scoreboard
-1. `fps bench run {arg} --label baseline --runs 3 --scene "<the exact spot>"` after one throwaway warm-up lap.
-2. One change at a time, then the same command with a new label, then `fps bench compare {arg} baseline <label>`.
-3. It only counts when compare says **better**. "Feels smoother" does not count, and neither do generated frames
+1. `fps bench run {arg} --label baseline --scene "<the exact spot>"` after one throwaway warm-up lap. 3 runs.
+2. One change at a time, then `{prove}`.
+3. It only counts when that says **better**. "Feels smoother" does not count, and neither do generated frames
    or a lower resolution the user did not agree to.
+4. `fps status {arg}` to the user at least every 10 minutes. Their messages are answered before the next start of the game.
 
 ## The ladder. Climb when a rung stops paying.
 1. **Machine.** {machine_rung}
 2. **Known fixes and mods.** {fix_rung}
    Then `fps mods {arg}`: what others built for this very game. Read what each one changes, check version and store, measure it.
 {upper_rungs}
-**Trades, last and apart.** Settings that lower the picture are not a win, they are an offer. At most 6 launches of testing;
-confirm the best; ask before applying. Report free wins and trades in two tables.
+**Trades, last and apart.** Settings that lower the picture are not a win, they are an offer, and `fps apply` keeps them locked until
+quit-check passes or the user asks for exactly that. Confirm the best; ask before applying. Report free wins and trades in two tables.
 **Generated frames, a third table.** Real fps too far below the target after all this, but steady at 50 or more? Offer frame generation
 (note `frame-generation`). It smooths motion, adds delay, and never counts as the game running faster.
 
-Tapped out? Before stopping: re-read the limit (it moves after every win), record one lap with a different
-view of the problem (hitches instead of average, loading instead of combat), and try the next rung twice.
+Tapped out? You are not the judge of that: `fps quit-check {arg}` is. It lists what is still open. After every win make the price list again,
+because the order changes. Then look at the problem from another side (hitches instead of average, the picture instead of the profile), and
+try the kind of cure you believe in least.
 
 ## Then shrink it
 The pile of changes that reached the best number is a proof, not a result. Remove them one at a time, measuring,
 and keep the smallest set that holds almost all of the win.
 
 ## Done means
+- `fps quit-check {arg}` passes, and `fps report {arg}` writes the report from the books.
 - The compare table: baseline against final, three runs or more each, same scene.
 - The short list of what is installed, and `fps undo <id>` for each.
 - What was tried and did nothing.
@@ -61,10 +65,12 @@ and keep the smallest set that holds almost all of the win.
 
 BOLD = """\
 You have permission to be bold: wrap or replace the graphics API, swap libraries, profile the engine, write a
-native patch, or move the game to a rebuilt engine. Boiling the ocean is fine."""
+native patch, rewrite a shader or a whole pass, or move the game to a rebuilt engine. Boiling the ocean is fine. A big change that is measured is
+better than a small one that is safe."""
 UPPER = """\
-3. **Fix the code.** This is the job. Hitches that return at the same moment are bugs with an address. `fps profile` names the
-   function, also without symbols; `fps patch new` gives the DLL to cure it in (references/write-your-own-fix.md).
+3. **Fix the code.** This is the job, and it happens in one start of the game (references/write-your-own-fix.md):
+   `fps lab new {arg}`, then `fps price {arg}` for what every step costs, then from the top of that list `fps lab try`: first "what if it were
+   free?", then a cure, 5 to 20 seconds each. Hitches that return at the same moment are bugs with an address: `fps profile` names the function.
    Agents have shipped this: Oblivion Remastered, Total War: ATTILA, legacy PhysX.
 4. **Swap the layer.** Graphics API translation, newer upscaler libraries, a replaced physics or audio library.
 5. **Leave the engine.** Source port, reimplementation, 64-bit rebuild (note `source-ports`)."""
@@ -78,7 +84,7 @@ UPPER_CAREFUL = """\
 
 
 def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, limit: str | None, fps: str,
-          wiki: dict | None = None) -> str:
+          wiki: dict | None = None, wanted: float | None = None) -> str:
     arg = '"' + (scan["path"] if scan["store"] == "folder" else re.sub("[™®©]", "", scan["name"])) + '"'
     ac = ", ".join(scan["anticheat"])
     facts = [f"{scan['name']}: {scan['engine'] or 'unknown engine'} {scan['engine_detail']}".strip(),
@@ -98,7 +104,7 @@ def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, 
                  if built_in else f"there is one in its folder: {', '.join(files)}" if files else
                  "none known. Use a fixed save and a fixed path.")
     if built_in or files:
-        benchmark += " Use it for the numbers, and check the user's own bad spot as well: benchmarks are often lighter."
+        benchmark += " Before tuning for it: record it (`--benchmark`) and the user's own bad spot, then `fps bench same`. Some draw far more or less than the real game."
     c = w.get("cap")
     found_keys = "; ".join(dict.fromkeys(f"{x['key']}={x['value']}" for x in scan.get("cap_settings", [])[:6]))
     cap = "not known. If the frame rate sits on one number, ask the user about it."
@@ -109,9 +115,10 @@ def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, 
         cap = "the game itself has none known. V-Sync, the driver or the monitor can still cap it."
     if found_keys:
         cap += f" In its config files: {found_keys}."
-    return BRIEF.format(benchmark=benchmark, cap=cap, target=display.target(hw.get("displays") or [], scan.get("resolution") or []),
+    return BRIEF.format(benchmark=benchmark, cap=cap, target=(f"**{wanted:g} real fps**, the user's own number. " if wanted else "") + display.target(hw.get("displays") or [], scan.get("resolution") or []),
         name=scan["name"], times=times, permission=CAREFUL.format(ac=ac) if ac else BOLD,
-        upper_rungs=UPPER_CAREFUL if ac else UPPER, proof=proof + "\n" if proof else "", arg=arg, fps=fps,
+        upper_rungs=UPPER_CAREFUL if ac else UPPER.format(arg=arg),
+        prove=f"fps bench run {arg} --label <new>` and `fps bench compare {arg} baseline <new>" if ac else f"fps lab prove {arg} --name <idea> --flip <key> --scene \"<the spot>\" --same-picture", proof=proof + "\n" if proof else "", arg=arg, fps=fps,
         complaint=complaint or "Not given. Ask one question: where does it feel worst (place, moment, or first minutes)?",
         facts=", ".join(filter(None, facts)),
         machine=f"{hw.get('cpu')}, {' + '.join(g['name'] for g in hw['gpus'])}",

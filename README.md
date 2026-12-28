@@ -60,17 +60,20 @@ Then just talk:
 4. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
    complained about. Is it the CPU, the GPU, or a cap?
    Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
-5. **Go into the code.** Known fixes first. Then it looks for stutters that come back at the same moment in every run, profiles the
-   running game (no admin rights, no symbols needed), names the function that is stuck, and writes a patch for it.
+5. **Go into the code.** Known fixes first. Then it prices every step of a frame, on the processor and on the graphics card, names the
+   function behind each stutter that comes back at the same moment, and writes patches for them. **The game stays open while it does that**:
+   it changes the code inside the running game, flips it on and off, and knows in 5 to 20 seconds if an idea is worth anything.
    Lower settings are offered last, and never counted as the win.
-6. **Shrink.** Keep the smallest set of changes that holds the win.
-7. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
+6. **Not stop at "good enough".** The agent does not decide when it is done. `fps quit-check` does: it stays closed until the target is reached, or
+   the five most expensive steps were each cured or measurably cannot be, or you say stop.
+7. **Shrink.** Keep the smallest set of changes that holds the win.
+8. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
    and checks that nothing got slower.
-8. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
+9. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
 
 ### Why the delusional part
 Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a ridiculous number and a
-benchmark, and it keeps going. The method comes from Theo's videos
+benchmark, and it keeps going. (And a command that says "not yet" when it wants to stop.) The method comes from Theo's videos
 [Your prompts should feel delusional](https://youtu.be/DkNUoPbqdQ4) and [/swarm is amazing (kinda)](https://youtu.be/XR8DKGE-fMM):
 two models gave up at 8% and 30% faster, and a third, told to start over if it wanted, got past 80%.
 
@@ -112,7 +115,7 @@ Known fixes that match
 - **It cleans up after itself.** Recordings are deleted once the numbers are saved, backups once an undo has succeeded, and downloads
   after a week, or sooner above 500 MB. It never fills the last 2 GB of a drive. `fps storage` shows every megabyte.
 - **It leaves completely.** `fps undo --all`, then `fps uninstall`.
-- **Anti-cheat is a wall.** If one is found, everything that loads code into the game is blocked, even a renamed DLL. Settings and driver options only.
+- **Anti-cheat is a wall.** If one is found, everything that loads code into the game or reads its memory is blocked, the lab included, even a renamed DLL. Settings and driver options only.
 - **Downloads are vetted.** Searching for FPS fixes is how people get malware. `fps vet` checks whether a repo's stars, watchers,
   downloads, age and source code add up. In one live search, it hid 12 of the 18 new "performance fix" repos it found.
 - **No security for frames.** It never turns off antivirus, memory integrity or driver signing. No registry "debloat".
@@ -150,9 +153,13 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 |---|---|
 | `games` `scan` `hw` | what is installed, what it is made of, what your PC is doing wrong |
 | `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
-| `goal` | turns "optimize it" into the brief |
+| `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books |
+| `lab new / try / look / prove / keep / off` | ideas inside the running game: flip a patch, a value, a shader or a whole graphics step on and off, and see what it gives |
+| `price` `tried` | what every step of a frame costs in milliseconds, and what was tried on it |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
-| `launch` | start the game through its own store, so that it is signed in |
+| `launch` `stop` | start the game through its own store, so that it is signed in; ask it to close politely |
+| `live` `code` `shader` `gpu` | find a setting in memory, read a function or a shader, build your own version of it |
+| `crash` `shots` | what crashed, where, and was it our patch; pictures of the running game |
 | `profile` | which functions in the running game eat the time, which one is stuck during a hitch, and its hot instructions |
 | `watch` | load, clocks, watts and heat of CPU and graphics card while you play, what holds them back and what sits unused |
 | `mods` | bug fixes and mods others already made for this game, judged; cheats and cracks left out |
@@ -165,7 +172,8 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `radar` | newer versions, and fixes nobody has written up |
 | `kb search / show / new / check / share / sync` | the memory |
 
-Live capture needs a one-time Windows permission; `bench setup` explains it.
+With the lab in the game, nothing needs special rights. Without it, live capture needs a one-time Windows permission; `bench setup` explains it. Building patches
+needs Microsoft's free C compiler; your agent asks before it installs that.
 
 ## FAQ
 

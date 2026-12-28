@@ -11,11 +11,12 @@ from . import Fail, home
 DAYS = 7
 LIMIT = 500 << 20  # downloads, caches and recordings together
 SPARE = 2 << 30  # never fill the last 2 GB of a drive
-FOLDERS = ("bin", "cache", "changes", "downloads", "looks", "runs", "synced", "tools")
+FOLDERS = ("bin", "cache", "changes", "downloads", "gpu", "looks", "runs", "synced", "tools")
+MINE = ("knowledge", "lab", "patches")  # written by the user or their agent: these stay until asked for
 WHAT = {"downloads": "downloaded fixes (can be fetched again)", "recordings": "raw recordings (the results are kept)",
-        "pictures": "picture heatmaps", "cache": "PCGamingWiki pages", "old backups": "backups of changes already undone",
+        "pictures": "screenshots and heatmaps", "cache": "PCGamingWiki pages and other things looked up", "old builds": "earlier builds of patches", "old backups": "backups of changes already undone",
         "backups": "backups that make undo work", "tools": "tools you still use", "programs": "PresentMon and Butteraugli",
-        "results": "benchmark results and profiles", "patches": "engine patches you wrote", "notes": "your notes and the shared ones"}
+        "results": "benchmark results and profiles", "patches": "engine patches you wrote", "lab": "the lab: your patches in work and what every try gave", "notes": "your notes and the shared ones"}
 
 
 def size(path: Path) -> int:
@@ -48,6 +49,8 @@ def disposable() -> list[tuple[str, Path]]:
     h = home()
     out = [("downloads", p) for p in h.glob("downloads/*/*")] + [("downloads", p) for p in h.glob("downloads/*") if p.is_file()]
     out += [("recordings", p) for p in h.glob("runs/*/raw/*")]
+    out += [("recordings", p) for x in ("gpu/*/gpu-steps.txt", "gpu/*/shaders", "lab/*/gpu-steps.txt", "lab/*/shaders") for p in h.glob(x)]
+    out += [("old builds", p) for x in ("lab/*/patch-*.dll", "lab/selftest-*") for p in h.glob(x)]
     out += [("pictures", p) for p in h.glob("looks/*")] + [("cache", p) for p in h.glob("cache/*")]
     return out + [("old backups", d) for m in history() if m["undone"] and (d := h / "changes" / m["id"] / "files").is_dir()]
 
@@ -88,8 +91,10 @@ def report() -> dict:
     loose: dict[str, int] = {}
     for group, p in disposable():
         loose[group] = loose.get(group, 0) + size(p)
+    ours = sum(size(p) for g, p in disposable() if h / "lab" in p.parents)
     keep = {"backups": size(h / "changes") - loose.get("old backups", 0), "tools": size(h / "tools"), "programs": size(h / "bin"),
-            "patches": size(h / "patches"), "results": size(h / "runs") - loose.get("recordings", 0), "notes": size(h / "knowledge") + size(h / "synced")}
+            "patches": size(h / "patches"), "lab": size(h / "lab") - ours,
+            "results": sum(size(p) for p in h.glob("runs/*/*") if p.name != "raw"), "notes": size(h / "knowledge") + size(h / "synced")}
     return {"folder": str(h), "total": size(h), "can_go": loose, "kept": keep}
 
 
@@ -105,7 +110,7 @@ def remove(notes_too: bool) -> dict:
         raise Fail(f"{len(active)} changes are still in place, and their backups are in here: {', '.join(active)}. "
                    "Run `fps undo --all` first.")
     h, before = home(), size(home())
-    for name in FOLDERS + (("knowledge", "patches") if notes_too else ()):  # by name: the folder could hold other things
+    for name in FOLDERS + (MINE if notes_too else ()):  # by name: the folder could hold other things
         shutil.rmtree(h / name, ignore_errors=True)
     left = sorted(p.name for p in h.iterdir())
     if not left:

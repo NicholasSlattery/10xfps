@@ -1,10 +1,14 @@
 """The boring part of a native engine patch: a DLL the game loads by itself, that passes every call on and runs your code."""
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import SKILL_DIR, Fail, home, pe
@@ -12,6 +16,8 @@ from .profile import Module
 
 # DLLs that programs find in their own folder first, and that are small and simple enough to stand in for.
 PROXIES = ("version", "winmm", "dinput8", "xinput1_4", "xinput1_3", "xinput9_1_0", "dsound", "dbghelp", "winhttp", "wininet", "d3d9", "dxgi")
+TEMPLATES = SKILL_DIR / "templates"
+NO_NAMES = "static const char *name_of(void *pso) { (void)pso; return NULL; }\nstatic void names_install(HMODULE game) { (void)game; }\n"
 
 
 def _exports(dll: Path) -> list[str]:
@@ -28,15 +34,23 @@ def _exports(dll: Path) -> list[str]:
     return sorted({name for _, name in m.exports()})
 
 
-def new(scan: dict, name: str, proxy: str | None = None) -> Path:
+def ready() -> dict[str, str]:
+    """Finished patches that come with the skill: name -> the exe they are for."""
+    return {p.stem: re.search(r"game: (\S+)", p.read_text("utf-8"))[1] for p in sorted((TEMPLATES / "ready").glob("*.c"))}
+
+
+def allowed(scan: dict) -> None:
+    """The wall in front of everything that puts code into a game, reads its memory or replaces its files."""
     if scan["anticheat"]:
         raise Fail(f"{scan['name']} uses {', '.join(scan['anticheat'])}. A patch like this gets accounts banned, so this is refused.")
     if sys.platform != "win32":
         raise Fail("Native patches are built on Windows.")
-    if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", name):
-        raise Fail("Use a short lower-case name, such as fur-hitch-fix.")
     if not scan.get("exe"):
         raise Fail("No game exe found.")
+
+
+def stand_in(scan: dict, proxy: str | None) -> tuple[str, int]:
+    """Which DLL can this game load as a patch? (name, bits)"""
     exe = Path(scan["exe"])
     p = pe.parse(exe)
     can = [x for x in PROXIES if f"{x}.dll" in p["imports"] and not (exe.parent / f"{x}.dll").exists()]
@@ -44,22 +58,139 @@ def new(scan: dict, name: str, proxy: str | None = None) -> Path:
     if not proxy or proxy not in can:
         raise Fail(f"This exe can load a patch as: {', '.join(can) or 'none of the usual DLLs'}. "
                    + ("" if can else "Look at what its own DLLs import, or use Ultimate ASI Loader."))
-    folder = home() / "patches" / name
-    if folder.exists():
-        raise Fail(f"{folder} exists already.")
+    return proxy, p["bits"]
+
+
+def forward(folder: Path, proxy: str, bits: int) -> None:
+    """exports.h: every function of the real DLL, passed on to it."""
     root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
-    real = root / ("System32" if p["bits"] == 64 else "SysWOW64") / f"{proxy}.dll"
-    folder.mkdir(parents=True)
+    real = root / ("System32" if bits == 64 else "SysWOW64") / f"{proxy}.dll"
     # A 32-bit game that opens System32 is sent to SysWOW64 by Windows.
     target = str(root / "System32" / proxy).replace("\\", "\\\\")
     (folder / "exports.h").write_text("".join(f'#pragma comment(linker, "/export:{x}={target}.{x}")\n' for x in _exports(real)), "utf-8")
-    text = (SKILL_DIR / "templates/patch.c").read_text("utf-8")
+    (folder / "target.txt").write_text(f"{proxy} {bits}\n", "utf-8")
+
+
+def source(scan: dict, finished: str | None = None) -> tuple[str, str]:
+    """patch.c and its ini: the empty skeleton, or a finished patch."""
+    exe = Path(scan["exe"]).name.lower()
+    if finished and ready().get(finished) != exe:
+        raise Fail(f"No finished patch {finished!r} for {exe}. There are: " + (", ".join(f"{k} ({v})" for k, v in ready().items()) or "none"))
+    text, ini = (TEMPLATES / "patch.c").read_text("utf-8").replace("@GAME@", scan["name"]), "; one key per patch: 1 = on, 0 = off\n[patches]\n"
+    if finished:
+        mine = (TEMPLATES / "ready" / f"{finished}.c").read_text("utf-8")
+        ini = "[patches]\n" + "".join(x + "\n" for x in re.findall(r"ini: (.+)", mine))
+        start, end = text.index("/* ---- your patches ---- */"), text.index("/* ---------------------- */")
+        text = text[:start] + mine + "\n" + text[end:]
+    return text, ini
+
+
+def timer_source(scan: dict, proxy: str, name: str) -> str:
+    """The stopwatch for every graphics step (Direct3D 12). For some games there is a file that knows the engine's own names."""
+    exe = Path(scan["exe"]).name.lower()
+    names = next((t for p in (TEMPLATES / "gpu-names").glob("*.c") if f"exe: {exe}" in (t := p.read_text("utf-8"))), NO_NAMES)
+    t = (TEMPLATES / "gpu-timer.c").read_text("utf-8").replace("@NAMES@", names)
     for k, v in (("@GAME@", scan["name"]), ("@PROXY@", proxy), ("@NAME@", name)):
-        text = text.replace(k, v)
+        t = t.replace(k, v)
+    return t
+
+
+def timer_ini(out: Path) -> str:
+    (out / "replace").mkdir(parents=True, exist_ok=True)
+    return ("[gpu]\n; fine = 1: every material a step of its own. dump = 1: save the compute shaders, 2: all\n"
+            f"time=1\nfine=0\ndump=0\nout={plain(out)}\nreplace={plain(out / 'replace')}\n")
+
+
+def plain(path: Path) -> str:
+    """A path the C side can open: Windows' short name when the user name has letters outside the PC's code page."""
+    s = str(path)
+    try:
+        s.encode("mbcs")
+        if s.encode("mbcs").decode("mbcs") == s:
+            return s
+    except (UnicodeError, LookupError):
+        pass
+    import ctypes
+    b = ctypes.create_unicode_buffer(600)
+    return b.value if ctypes.windll.kernel32.GetShortPathNameW(s, b, 600) else s
+
+
+def write_ini(path: Path, text: str) -> None:
+    path.write_bytes(text.replace("\n", "\r\n").encode("mbcs" if sys.platform == "win32" else "utf-8", "replace"))
+
+
+def new(scan: dict, name: str, proxy: str | None = None, finished: str | None = None, gpu: bool = False) -> Path:
+    if not re.fullmatch(r"[a-z][a-z0-9_-]{1,30}", name):
+        raise Fail("Use a short lower-case name, such as fur-hitch-fix.")
+    allowed(scan)
+    text, ini = source(scan, finished)
+    proxy, bits = stand_in(scan, proxy)
+    folder = home() / "patches" / name
+    if folder.exists():
+        raise Fail(f"{folder} exists already.")
+    folder.mkdir(parents=True)
+    forward(folder, proxy, bits)
+    if gpu:
+        text = timer_source(scan, proxy, name)
+        ini = timer_ini(home() / "gpu" / name) + ("[flip]\n; compare values in memory inside one run: every=32 and 1=<address in the exe, hex> <f or i> "
+                                                  "<value A> <value B>\nevery=0\n")
+    shutil.copyfile(TEMPLATES / "tenx.h", folder / "tenx.h")
     (folder / "patch.c").write_text(text, "utf-8")
-    (folder / f"{name}.ini").write_text("; 1 = on, 0 = off\n[patches]\n", "utf-8")
-    (folder / "target.txt").write_text(f"{proxy} {p['bits']}\n", "utf-8")
+    write_ini(folder / f"{name}.ini", ini)
     return folder
+
+
+# --- the compiler ----------------------------------------------------------------------------------------------------
+
+def compiler(bits: int) -> dict:
+    """The environment of Microsoft's compiler. Asking for it takes seconds, so the answer is kept for a day."""
+    if sys.platform != "win32":
+        raise Fail("Native patches are built on Windows.")
+    kept = home() / "cache" / f"compiler{bits}.json"
+    if kept.is_file() and time.time() - kept.stat().st_mtime < 86400:
+        env = json.loads(kept.read_text("utf-8"))
+        if shutil.which("cl.exe", path=env.get("PATH", "")):
+            return {**os.environ, **env}
+    where = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio/Installer/vswhere.exe"
+    vs = subprocess.run([str(where), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
+                         "-property", "installationPath"], capture_output=True, text=True).stdout.strip() if where.is_file() else ""
+    if not vs:
+        raise Fail("Microsoft's C compiler is needed (free, several GB; ask the user first): "
+                   'winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --includeRecommended --passive"')
+    bat = f"{vs}\\VC\\Auxiliary\\Build\\vcvars{64 if bits == 64 else 32}.bat"
+    r = subprocess.run(f'cmd /u /s /c ""{bat}" >nul && set"', capture_output=True, stdin=subprocess.DEVNULL)
+    env = dict(x.split("=", 1) for x in r.stdout.decode("utf-16-le", "replace").splitlines() if "=" in x[1:])
+    env = {("PATH" if k.upper() == "PATH" else k): v for k, v in env.items()}
+    if not shutil.which("cl.exe", path=env.get("PATH", "")):
+        raise Fail("Microsoft's compiler is installed, but its setup script does not work: " + bat)
+    keep = {k: v for k, v in env.items() if k in ("PATH", "INCLUDE", "LIB", "LIBPATH", "WindowsSdkVerBinPath", "WindowsSdkDir")}
+    kept.parent.mkdir(exist_ok=True)
+    kept.write_text(json.dumps(keep), "utf-8")
+    return {**{k: v for k, v in os.environ.items() if k.upper() != "PATH"}, **keep}
+
+
+def cl(folder: Path, src: str, out: str, bits: int, defines: dict | None = None, dll: bool = True, libs: tuple = ("user32.lib",), more: tuple = ()) -> Path:
+    """Compile one C file. The old result goes first, so that a failed build can never be mistaken for a new one."""
+    target = folder / out
+    target.unlink(missing_ok=True)
+    args = ["cl", "/nologo", "/O2", "/W3", "/MT", "/D_CRT_SECURE_NO_WARNINGS", *(["/LD"] if dll else []), *more,
+            *(f"/D{k}={v}" if v else f"/D{k}" for k, v in (defines or {}).items()), src, f"/Fe:{out}", f"/Fo:{Path(out).stem}.obj", "/link", *libs]
+    env = compiler(bits)
+    r = subprocess.run([shutil.which("cl.exe", path=env["PATH"]), *args[1:]], cwd=folder, env=env, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+    for x in (".obj", ".exp", ".lib"):
+        (folder / f"{Path(out).stem}{x}").unlink(missing_ok=True)
+    if r.returncode or not target.is_file():
+        target.unlink(missing_ok=True)
+        raise Fail("It does not compile, and nothing old was kept:\n" + (r.stdout + r.stderr).strip()[-2500:])
+    return target
+
+
+def fingerprint(*files: Path) -> str:
+    """Names a build after its source, so that every result says which code it belongs to."""
+    h = hashlib.sha256()
+    for f in files:
+        h.update(f.read_bytes() if f.is_file() else b"")
+    return h.hexdigest()[:8]
 
 
 def build(name: str) -> dict:
@@ -67,20 +198,6 @@ def build(name: str) -> dict:
     if not (folder / "patch.c").is_file():
         raise Fail(f"No patch called {name!r}. Start one with `fps patch new`.")
     proxy, bits = (folder / "target.txt").read_text("utf-8").split()
-    where = Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / "Microsoft Visual Studio/Installer/vswhere.exe"
-    vs = subprocess.run([str(where), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64",
-                         "-property", "installationPath"], capture_output=True, text=True).stdout.strip() if where.is_file() else ""
-    if not vs:
-        raise Fail("Microsoft's C compiler is needed (free, several GB; ask the user first): "
-                   'winget install Microsoft.VisualStudio.2022.BuildTools --override "--add Microsoft.VisualStudio.Workload.VCTools --passive"')
-    script = folder / "build.cmd"
-    script.write_text(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars{bits if bits == "64" else "32"}.bat" >nul\n@cd /d "%~dp0"\n'
-                      f"@cl /nologo /O2 /W3 /MT /LD /D_CRT_SECURE_NO_WARNINGS patch.c /Fe:{proxy}.dll /link user32.lib\n", "mbcs")
-    r = subprocess.run(["cmd", "/c", str(script)], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
-    dll = folder / f"{proxy}.dll"
-    if r.returncode or not dll.is_file():
-        raise Fail("It does not compile:\n" + (r.stdout + r.stderr).strip()[-2500:])
-    for f in folder.glob("*"):
-        if f.suffix in (".obj", ".exp", ".lib"):
-            f.unlink()
-    return {"dll": str(dll), "ini": str(folder / f"{name}.ini"), "proxy": proxy, "bits": int(bits), "name": name}
+    b = fingerprint(folder / "patch.c", folder / "tenx.h")
+    dll = cl(folder, "patch.c", f"{proxy}.dll", int(bits), {"TENX_NAME": f'"{name}"', "TENX_BUILD": f'"{b}"'})
+    return {"dll": str(dll), "ini": str(folder / f"{name}.ini"), "proxy": proxy, "bits": int(bits), "name": name, "build": b}

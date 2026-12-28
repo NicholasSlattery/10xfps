@@ -2,7 +2,6 @@
 browser on every launch, and Steam games restart themselves without your launch options."""
 from __future__ import annotations
 
-import ctypes as C
 import os
 import subprocess
 import sys
@@ -10,46 +9,7 @@ import time
 import urllib.parse
 from pathlib import Path
 
-from . import Fail, games
-
-
-def _running(exe: str) -> bool:
-    r = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/NH"], capture_output=True, text=True, errors="replace")
-    return exe.lower() in r.stdout.lower()
-
-
-def dialogs(exe: str) -> list[str]:
-    """Text of message boxes the game has open ("Previous launch was unsuccessful. Start in safe mode?")."""
-    r = subprocess.run(["tasklist", "/FI", f"IMAGENAME eq {exe}", "/FO", "CSV", "/NH"], capture_output=True, text=True, errors="replace")
-    pids = {int(line.split('","')[1]) for line in r.stdout.splitlines() if line.lower().startswith(f'"{exe.lower()}"')}
-    u, out = C.WinDLL("user32"), []
-    kind = C.WINFUNCTYPE(C.c_int, C.c_void_p, C.c_void_p)
-    for f, a in (("EnumWindows", (kind, C.c_void_p)), ("EnumChildWindows", (C.c_void_p, kind, C.c_void_p)), ("IsWindowVisible", (C.c_void_p,)),
-                 ("GetWindowThreadProcessId", (C.c_void_p, C.c_void_p)), ("GetClassNameW", (C.c_void_p, C.c_wchar_p, C.c_int)),
-                 ("GetWindowTextW", (C.c_void_p, C.c_wchar_p, C.c_int))):
-        getattr(u, f).argtypes = a
-
-    def text(h, get="GetWindowTextW"):
-        b = C.create_unicode_buffer(400)
-        getattr(u, get)(h, b, 400)
-        return b.value.strip()
-
-    @kind
-    def look(h, _):
-        pid = C.c_uint32()
-        u.GetWindowThreadProcessId(h, C.byref(pid))
-        if pid.value in pids and u.IsWindowVisible(h) and text(h, "GetClassNameW") == "#32770":
-            parts = [text(h)]
-
-            @kind
-            def child(c, _):
-                parts.append(text(c))
-                return 1
-            u.EnumChildWindows(h, child, None)
-            out.append(" | ".join(x for x in parts if x))
-        return 1
-    u.EnumWindows(look, None)
-    return out
+from . import Fail, games, win
 
 
 def command(game: dict, args: list[str]) -> list[str] | str:
@@ -69,24 +29,33 @@ def command(game: dict, args: list[str]) -> list[str] | str:
     return [game["exe"], *args]
 
 
-def start(game: dict, exe: str, args: list[str], wait: int = 90) -> dict:
+def start(game: dict, exe: str, args: list[str], wait: int = 90, settle: int = 20) -> dict:
+    """Returns once the game has a window and has asked nothing for a while. A question, a crash or a sign-in page ends the wait at once."""
     if sys.platform != "win32":
         raise Fail("Start the game from its launcher.")
     name = Path(exe).name
-    if _running(name):
+    if win.is_running(name):
         raise Fail(f"{name} is running already.")
     c = command({**game, "exe": exe}, args)
+    dog = win.Watchdog(name, focus=False)  # what was open before
     if isinstance(c, str):
         os.startfile(c)
     else:
         subprocess.Popen(c, cwd=str(Path(exe).parent), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    end = time.time() + wait
-    while time.time() < end:
-        if _running(name):
-            for _ in range(8):  # these boxes come up in the first seconds
-                time.sleep(1)
-                if box := dialogs(name):
-                    return {"exe": name, "through": game["store"], "dialogs": box}
-            return {"exe": name, "through": game["store"], "dialogs": []}
+    begun = time.time()
+    while not win.is_running(name):
+        if time.time() - begun > wait:
+            raise Fail(f"{name} did not start within {wait} seconds. Is the store's launcher open and signed in?")
+        time.sleep(0.5)
+    seen = 0
+    while time.time() - begun < wait and seen < settle:
         time.sleep(1)
-    raise Fail(f"{name} did not start within {wait} seconds. Is the store's launcher open and signed in?")
+        dog.look()
+        if dog.problem:
+            if not win.is_running(name):  # some launchers start the exe twice
+                time.sleep(3)
+                if win.is_running(name):
+                    continue
+            return {"exe": name, "through": game["store"], "problem": dog.problem, "seconds": round(time.time() - begun)}
+        seen += 1 if win.main_window(name) else 0
+    return {"exe": name, "through": game["store"], "problem": "", "seconds": round(time.time() - begun)}

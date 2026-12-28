@@ -12,7 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import Fail, __version__, bench, caps, changes, compact, display, games, github, goal, hw, kb, launch, look, mods, patch, profile, scan, sensors, storage, wiki  # noqa: E402
+from tenx import (Fail, __version__, bench, caps, changes, compact, crash, display, games, github, goal, gpu, hw, kb, lab, launch, ledger,  # noqa: E402
+                  live, look, mods, patch, profile, scan, sensors, shader, storage, wiki, win)
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -32,6 +33,25 @@ def ask_wiki(name, appid):
         return wiki.look(name, appid)
     except Fail:
         return None
+
+
+def exe_of(s: dict) -> str:
+    if not s["exe"]:
+        raise Fail("No game exe found. Give the exe itself instead of the game's name.")
+    return Path(s["exe"]).name
+
+
+def installed(name: str) -> list[dict]:
+    return [m for m in changes.history() if m["game"] == name and not m["undone"]]
+
+
+def timer_fits(s: dict) -> bool:
+    """Can the graphics timer read this game?"""
+    return s["bits"] == 64 and "d3d12" in [*s["apis"], *s["apis_possible"]] and not s["anticheat"]
+
+
+def rungs(s: dict) -> tuple:
+    return ledger.CAREFUL if s["anticheat"] else ()
 
 
 def do_games(a):
@@ -99,8 +119,10 @@ def do_goal(a):
         limit = bench.LIMITS.get(max(set(kinds), key=kinds.count))
     except Fail:
         pass
-    text = goal.brief(s, h, found, a.complaint, a.times, limit, ME, ask_wiki(s["name"], s["appid"]))
-    return {"brief": text}, text
+    hz = h["displays"][0]["max_hz"] if h["displays"] else None
+    b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps)
+    text = goal.brief(s, h, found, b["complaint"], a.times, limit, ME, ask_wiki(s["name"], s["appid"]), b["fps"] if a.fps else None)
+    return {"brief": text, "goal": b}, text
 
 
 def do_wiki(a):
@@ -142,8 +164,22 @@ def do_bench(a):
         r = bench.compare(g["name"], a.before, a.after)
         L = [f"{r['game']}: {r['before']} -> {r['after']}  ({r['runs'][0]} and {r['runs'][1]} runs, scene: {r['scene'] or 'not named'})", "",
              "| | Before | After | Change | Verdict |", "|---|---|---|---|---|"]
-        L += [f"| {x['metric']} | {x['before']} | {x['after']} | {x['change']:+.0%} | {x['verdict']} |" for x in r["rows"]]
+        L += [f"| {x['metric']} | {x['before']} | {x['after']} | {'from 0' if x['change'] == float('inf') else format(x['change'], '+.0%')} | {x['verdict']} |" for x in r["rows"]]
         L += ["", f"Limit: {', '.join(r['limit_before']) or 'unknown'} -> {', '.join(r['limit_after']) or 'unknown'}"] + r["notes"]
+        b, now = ledger.read(g["name"]), r["rows"][0]["after"]
+        if b["goal"]:
+            L += ["", f"In the books: {ME} tried \"{a.game}\" --step \"<which step>\" --cure <kind> --proof bench:{a.before}:{a.after}"]
+            if now < 0.97 * b["goal"]["fps"]:
+                L.append(f"{now:g} of {b['goal']['fps']:g} fps. Not done. What is open: {ME} quit-check \"{a.game}\"")
+        return r, "\n".join(L)
+    ledger.need_goal(g["name"], a.game)
+    ledger.touch(g["name"])
+    if a.what == "same":
+        r = bench.same_place(g["name"], a.benchmark, a.real)
+        ledger.benchmark(g["name"], r)
+        L = [f"Built-in benchmark {r['fps'][0]} fps ({', '.join(r['limit'][0]) or 'limit unknown'}), real game {r['fps'][1]} fps ({', '.join(r['limit'][1]) or 'limit unknown'}): {r['off']:+.0%}."]
+        L.append("Close enough: use the benchmark, and check the final result once in the real spot." if r["ok"] else
+                 "NOT THE SAME WORK. Do not tune for this benchmark: it does something the real game does not. Measure in the real spot from now on, and write this in the note.")
         return r, "\n".join(L)
     out = []
     if a.what == "import":
@@ -152,21 +188,30 @@ def do_bench(a):
                 bench.save(g["name"], a.label, m, a.scene)
                 out.append(m)
     else:
-        exe = a.process or Path(scan.scan(g)["exe"] or "").name
-        if not exe:
-            raise Fail("No game exe found. Pass --process name.exe")
+        exe = a.process or exe_of(scan.scan(g))
+        now = installed(g["name"])
+        inside = lab.active(g["name"])  # then the lab counts the frames
+        names = sorted([f"{x['name']} ({x['id'][:15]})" for x in now if x is not inside and x["name"] != "lab"] + (lab.held(lab.state(g["name"]), lab.folder(g["name"])) if inside else []))
+        trade = a.trade or any(m.get("trade") for m in now)
         tmp = bench.runs_dir(g["name"]) / "raw"
         tmp.mkdir(exist_ok=True)
         for i in range(a.runs):
             print(f"Run {i + 1} of {a.runs}: play the scene. Recording {a.seconds} s of {exe} in {a.delay} s...",
                   file=sys.stderr, flush=True)
+            if inside:
+                m = lab.run(g["name"], a.seconds, a.delay, not a.background)
+                bench.save(g["name"], a.label, m, a.scene, names, trade, a.benchmark)
+                out.append(m)
+                continue
             csv = tmp / f"{a.label}-{len(list(tmp.glob(a.label + '-*.csv'))) + 1}.csv"
-            time.sleep(a.delay)
-            with sensors.Watch() as w:
-                bench.capture(exe, a.seconds, 0, csv)
+            with win.Watchdog(exe, focus=False) as dog:
+                dog.sleep(a.delay)  # time to click the game
+                dog.focus = not a.background
+                with sensors.Watch() as w:
+                    bench.capture(exe, a.seconds, 0, csv, dog)
             m = bench.load(csv, exe)
             m["load"] = w.summary()
-            bench.save(g["name"], a.label, m, a.scene)
+            bench.save(g["name"], a.label, m, a.scene, names, trade, a.benchmark)
             csv.unlink()  # the numbers are saved; the recording is megabytes per run
             out.append(m)
     L = [f"run {i + 1}: {m['avg_fps']} fps, 1% low {m['low1_fps']}, 0.1% low {m['low01_fps']}, "
@@ -178,12 +223,30 @@ def do_bench(a):
     held = next((m for m in out if m.get("cap")), None)
     if held:
         L += ["", caps.question(held["cap"], held.get("gpu_busy"), ask_wiki(g["name"], g.get("appid")))]
+    if a.what == "run":
+        if trade:
+            L.append("Marked as a TRADE: a lower picture or generated frames are in. It never counts as the best result.")
+        if a.benchmark and not ledger.read(g["name"]).get("benchmark"):
+            L.append(f"First thing now, before any tuning: does this benchmark work like the real game? Record the user's own spot too, then {ME} bench same \"{a.game}\" {a.label} <label of the real spot>")
+        if any(m.get("limit") in ("gpu", "cpu") for m in out):
+            L.append(f"That is where to look, not a finding. Next: what does every step cost? {ME} price \"{a.game}\" --help")
     return out, "\n".join(L)
 
 
 def do_apply(a):
     s = scan.scan(games.find(a.game))
-    m = changes.apply(s, a.name, a.put, a.ini, a.dry_run, a.anticheat_is_off, a.leaves)
+    trade = a.trade
+    if not a.dry_run:
+        ledger.need_goal(s["name"], a.game)
+        ledger.touch(s["name"])
+        if a.ini and not (trade or a.same_picture):
+            raise Fail("Does this setting change the picture? Say so: --same-picture, or --trade \"<what gets worse>\". Not sure? Then it is a trade until `fps look` says otherwise.")
+        on = [x for x in a.ini if x.rpartition("=")[2].strip().lower() not in ("0", "false", "off", "none")]
+        if made := ledger.looks_like_trade([Path(p).name for x in a.put for p in x.split("=") if p] + on):
+            trade = trade or f"generated frames ({made})"
+        if trade:
+            ledger.lock(s["name"], a.game, f"a trade ({trade})", a.user_asked, timer_fits(s), rungs(s))
+    m = changes.apply(s, a.name, a.put, a.ini, a.dry_run, a.anticheat_is_off, a.leaves, trade or "")
     if a.dry_run:
         return m, "Would change:\n" + "\n".join(f"  {'replace' if f['exists'] else 'create '} {f['path']}" for f in m["files"])
     return m, "Changed:\n" + "\n".join(f"  {f['path']}" for f in m["files"]) + f"\nUndo with: {ME} undo {m['id']}"
@@ -204,9 +267,32 @@ def do_snapshot(a):
 
 def do_launch(a):
     g = games.find(a.game)
-    r = launch.start(g, scan.scan(g)["exe"] or "", a.options)
-    return r, "\n".join([f"{r['exe']} is running, started through {r['through']}."]
-                        + [f"! It is waiting for an answer: {x}\n  Ask the user to answer it. Safe mode can reset settings." for x in r["dialogs"]])
+    s = scan.scan(g)
+    exe_of(s)
+    b = ledger.read(g["name"])
+    if len(a.told or "") < 20:
+        drawn = b["prices"].get("gpu", {}).get("drawn_at")
+        L = ["Not started yet. Tell the user first, in the chat. Did they write something since the last start? Answer that before anything else.",
+             "Say how long it takes, what they will see, and what they have to do. The facts:",
+             f"  - this is start number {b['launches'] + 1}" + (f"; the last one took {b['start_seconds']} s to get to a window" if b.get("start_seconds") else ""),
+             "  - set to " + ("; ".join(f"{r['w']}x{r['h']}" for r in s["resolution"][:2]) or "a resolution the scan could not read")
+             + (f", really drawn at {drawn} and scaled up" if drawn else "; with DLSS, FSR or XeSS it draws smaller than that: say which size"),
+             "  - in it now: " + (", ".join(m["name"] for m in installed(g["name"])) or "nothing of ours")]
+        if not lab.active(g["name"]) and not s["anticheat"]:
+            L.append(f"  - the lab is not in it, so this start gives one answer. With `{ME} lab new \"{a.game}\"` one start gives dozens.")
+        raise Fail("\n".join(L + [f"Then: {ME} launch \"{a.game}\" --told \"<what you told them>\""]))
+    r = launch.start(g, s["exe"], a.options)
+    ledger.launched(g["name"], r["seconds"])
+    return r, (f"{r['exe']} is running after {r['seconds']} s, started through {r['through']}." if not r["problem"] else f"! STOPPED WAITING. {r['problem']}")
+
+
+def do_stop(a):
+    exe = exe_of(scan.scan(games.find(a.game)))
+    if not win.is_running(exe):
+        return {"closed": True}, f"{exe} is not running."
+    ok = win.close(exe)
+    return {"closed": ok}, f"{exe} closed by itself." if ok else (f"{exe} was asked to close and is still open. It may be asking something ("
+                                                                   + ("; ".join(win.dialogs(exe)) or "look at the screen") + "). Ask the user to quit from its menu. Do not kill it.")
 
 
 def do_profile(a):
@@ -217,6 +303,8 @@ def do_profile(a):
         return {"code": text}, text
     if a.costs:
         r = profile.load(folder, a.label)
+        if a.fps and ledger.read(s["name"])["goal"]:
+            ledger.price_cpu(s["name"], r, a.label, a.fps)
         return {"costs": r["costs"], "tree": r["tree"]}, profile.cost_text(r, a.fps)
     if s["anticheat"]:
         raise Fail(f"{s['name']} uses {', '.join(s['anticheat'])}, which treats a profiler as an attack. Not done.")
@@ -224,11 +312,16 @@ def do_profile(a):
     if a.delay:
         print(f"Recording {a.seconds} s of {exe} in {a.delay} s...", file=sys.stderr, flush=True)
         time.sleep(a.delay)
-    r = profile.record(exe, a.seconds, a.hz, a.threads)
+    ledger.touch(s["name"])
+    with win.Watchdog(exe, focus=False) as dog:
+        r = profile.record(exe, a.seconds, a.hz, a.threads)
+    if dog.notes:
+        raise Fail("The profile was thrown away. " + dog.notes[0])
     path = folder / f"profile-{a.label}.json"
     path.write_text(json.dumps(r), "utf-8")
     return {k: v for k, v in r.items() if k != "functions"}, (
-        profile.describe(r) + f"\n\nSee the hot instructions of one: {ME} profile \"{a.game}\" --label {a.label} --code \"<module+0x...>\"")
+        profile.describe(r) + f"\n\nSee the hot instructions of one: {ME} profile \"{a.game}\" --label {a.label} --code \"<module+0x...>\""
+        f"\nPut it in the price list: {ME} price \"{a.game}\" --profile {a.label} --fps <fps while recording>")
 
 
 def do_watch(a):
@@ -242,16 +335,236 @@ def do_watch(a):
 
 def do_patch(a):
     if a.what == "new":
-        p = patch.new(scan.scan(games.find(a.game)), a.name, a.proxy)
-        return {"folder": str(p)}, f"Write your code between the lines in {p / 'patch.c'}\nThen: {ME} patch build --name {a.name}"
+        p = patch.new(scan.scan(games.find(a.game)), a.name, a.proxy, a.ready, a.gpu_timer)
+        if a.ready or a.gpu_timer:
+            return {"folder": str(p)}, f"Written to {p}\nNext: {ME} patch build --name {a.name}"
+        return {"folder": str(p)}, (f"Write your code between the lines in {p / 'patch.c'}\nThen: {ME} patch build --name {a.name}\n"
+                                    f"Still trying things out? Do that in the lab, without restarts: {ME} lab new \"{a.game}\"")
     r = patch.build(a.name)
-    return r, (f"Built {r['dll']} ({r['bits']}-bit)\nInstall, with undo: {ME} apply \"<game>\" --name {a.name} --put \"{r['dll']}\" "
+    return r, (f"Built {r['dll']} ({r['bits']}-bit), build {r['build']}. Its log says the same number when the game runs it.\nInstall, with undo: {ME} apply \"<game>\" --name {a.name} --put \"{r['dll']}\" "
                f"--put \"{r['ini']}\" --leaves {a.name}.log\nThen measure with each key in {a.name}.ini on and off.")
 
 
+def do_gpu(a):
+    r = gpu.read(a.name, a.start, a.end, a.detail, a.only or "")
+    return r, gpu.describe(r, a.top)
+
+
 def do_manual(a):
-    m = changes.manual(games.find(a.game)["name"], a.what, a.was, a.now)
+    if not (a.trade or a.same_picture):
+        raise Fail("Does it change the picture? --same-picture, or --trade \"<what gets worse>\".")
+    g = games.find(a.game)
+    if a.trade:
+        s = scan.scan(g)
+        ledger.need_goal(g["name"], a.game)
+        ledger.lock(g["name"], a.game, f"a trade ({a.trade})", a.user_asked, timer_fits(s), rungs(s))
+    m = changes.manual(g["name"], a.what, a.was, a.now, a.trade or "")
     return m, f"Written down: {a.what}, {a.was} -> {a.now}. `{ME} undo {m['id']}` will tell how to put it back."
+
+
+def wish(a) -> dict:
+    return {"flips": a.flip, "mem": a.mem, "code": a.code, "skip": a.skip, "shaders": a.shader}
+
+
+def do_lab(a):
+    if a.what == "selftest":
+        r = lab.selftest(lambda x: print(x, file=sys.stderr, flush=True), a.api, a.bits, "warp" if a.warp else "hw")
+        if not r["ok"]:
+            raise Fail("\n".join(["The lab does not work here:"] + [f"  {t['test']}: {t['got']}" for t in r["tests"] if not t["ok"]] + r["notes"]))
+        return r, "\n".join([f"All {len(r['tests'])} checks passed: the lab works on this PC."] + r["notes"])
+    g = games.find(a.game)
+    name = g["name"]
+    if a.what != "off":
+        ledger.need_goal(name, a.game)
+        ledger.touch(name)
+    if a.what == "new":
+        s = scan.scan(g)
+        patch.allowed(s)
+        if not lab.tested():
+            do_lab(argparse.Namespace(what="selftest", api="d3d11", bits=64, warp=False))
+        r = lab.new(s, a.proxy, False if a.no_timer else None, a.ready)
+        return r, (f"The lab is in {name} (as {r['proxy']}.dll). Your code: {Path(r['folder']) / 'patch.c'}\nStart the game once and leave it open at the bad spot: {ME} launch \"{a.game}\"\n"
+                   f"Then one idea after the other, without a restart:\n  {ME} lab try \"{a.game}\" \"what if X were free\" --free --flip my_key\n"
+                   + ("Every graphics step gets a price as well: " + f"{ME} price \"{a.game}\" --gpu\n" if r["timer"] else "") + f"Out again: {ME} lab off \"{a.game}\"")
+    if a.what == "try":
+        if a.cure and a.cure not in lab.CURES:
+            raise Fail("--cure is one of: " + "; ".join(f"{k} ({v})" for k, v in lab.CURES.items()))
+        step = ledger.match(ledger.read(name), a.step) if a.step else ""
+        r = lab.attempt(name, a.idea, a.seconds, step, a.cure or "", a.free, lambda x: print(x, file=sys.stderr, flush=True), not a.background, **wish(a))
+        text = lab.describe(r)
+        if step and r["verdict"] in ("faster", "slower", "nothing") and (r["free"] or a.cure):
+            ledger.tried(name, step, a.cure or "", f"lab:{r['id']}")
+            text += f"\nIn the books for: {step[:100]}"
+        elif r["verdict"] in ("faster", "slower", "nothing"):
+            text += f"\nNot in the books yet: {ME} tried \"{a.game}\" --step \"<which step>\" " + ("" if r["free"] else "--cure <kind> ") + f"--proof lab:{r['id']}"
+        return r, text
+    if a.what == "set":
+        r = lab.set_values(name, a.values)
+        return r, "Held now: " + (", ".join(f"{k}={v}" for k, v in r["set"].items()) or "nothing, all keys are as in patch.ini")
+    if a.what == "prove":
+        if not (a.trade or a.same_picture):
+            raise Fail("Is the picture the same with it? `lab look` and your own eyes say so. Then: --same-picture, or --trade \"<what gets worse>\".")
+        before = sorted(f"{x['name']} ({x['id'][:15]})" for x in installed(name) if x["name"] != "lab")
+        lab.prove(name, a.name, a.runs, a.seconds, before, a.scene, not a.background, lambda x: print(x, file=sys.stderr, flush=True), bool(a.trade) or any(m.get("trade") for m in installed(name)), **wish(a))
+        return do_bench(argparse.Namespace(what="compare", game=a.game, before=f"{a.name}-off", after=f"{a.name}-on"))
+    if a.what == "look":
+        r = lab.look(name, **wish(a))
+        return r, f"Picture with the change: {r['verdict'].upper()}. {r['why']}\n  look yourself: {r['shots']['A'][0]}\n                 {r['shots']['B'][0]}\n  heatmap: {r['heatmap']}\n" + "\n".join(r["notes"])
+    if a.what == "keep":
+        r = lab.to_patch(scan.scan(g), a.name, dict(x.split("=", 1) if "=" in x else (x, "1") for x in a.values))
+        return r, (f"Built {r['dll']}, build {r['build']}. This is the patch on its own, without the lab.\n"
+                   "Same picture? `lab look` says so, or it does not. If not, it is a trade: add --trade to `apply`.\n"
+                   f"Install it: close the game, then\n  {ME} lab off \"{a.game}\"\n  {ME} apply \"{a.game}\" --name {a.name} --put \"{r['dll']}\" --put \"{r['ini']}\" --leaves {a.name}.log\n"
+                   f"Start the game once more: {a.name}.log must say it is active in build {r['build']}, and the frame rate must be the one `lab prove` found.")
+    if a.what == "off":
+        r = lab.off(name)
+        return r, "\n".join([f"The lab is out of {name}. Your code and all results stay in {lab.folder(name)}"] + [f"  left: {x}" for x in r["left"]])
+    r = lab.status(name)
+    L = [f"Installed: {'yes' if r['installed'] else 'no'}. Game: {'running' if r['running'] else 'not running'}" + (f", lab inside, {r['fps'] or '?'} fps, build {r['build']}." if r["lab_inside"] else "."),
+         f"Your code: {r['patch']}", f"{r['tries']} tries so far. Held: " + (", ".join(f"{k}={v}" for k, v in r["set"].items()) or "nothing")]
+    L += [f"! It waits for an answer: {x}" for x in r["dialogs"]] + ([f"Last time it ended {r['ended']}."] if "ended" in r else []) + [f"  exception {x}" for x in r.get("last_errors", [])]
+    return r, "\n".join(L)
+
+
+def do_price(a):
+    s = scan.scan(games.find(a.game))
+    name = s["name"]
+    ledger.need_goal(name, a.game)
+    ledger.touch(name)
+    if a.profile:
+        if not a.fps:
+            raise Fail("--fps: the frame rate while that profile was recorded.")
+        ledger.price_cpu(name, profile.load(bench.runs_dir(name), a.profile), a.profile, a.fps)
+    if a.gpu:
+        if not timer_fits(s):
+            raise Fail("The timer reads 64-bit Direct3D 12 games only. Take the numbers from RenderDoc, PIX or Nsight: --gpu-steps \"shadows=2.4\" ... --fps <fps> --source <tool>")
+        where = str(lab.folder(name) / "gpu-steps.txt") if a.gpu is True else a.gpu
+        end = gpu.read(where)["seconds"]
+        r = gpu.read(where, max(0, end - a.last), 1e9)
+        ledger.price_gpu(name, r, f"the graphics timer, last {a.last:g} s", gpu.drawn_at(r))
+    for which, steps in (("gpu", a.gpu_steps), ("cpu", a.cpu_steps)):
+        if steps:
+            if not a.fps:
+                raise Fail("--fps: the frame rate while these were measured.")
+            ledger.price_by_hand(name, which, a.fps, steps, a.source)
+    b = ledger.read(name)
+    return b["prices"], ledger.price_text(b)
+
+
+def do_tried(a):
+    s = games.find(a.game)
+    ledger.need_goal(s["name"], a.game)
+    ledger.touch(s["name"])
+    t = ledger.tried(s["name"], a.step, a.cure or "", a.proof, a.why_not or "", a.what or "")
+    ok, why = ledger.closed(ledger.read(s["name"]), t["step"])
+    return t, f"{t['result']} ({t['gain']:+.1%}) on {t['step'][:100]}\n" + (f"This step is dealt with: {why}." if ok else f"This step is still open: {why}.")
+
+
+def do_quit_check(a):
+    s = scan.scan(games.find(a.game))
+    if a.user_said_stop:
+        ledger.stop(s["name"], a.user_said_stop)
+    r = ledger.quit_check(s["name"], timer_fits(s), rungs(s))
+    text = ledger.quit_text(r)
+    if not r["ok"] and not a.json:
+        raise Fail(text)
+    return r, text
+
+
+def do_status(a):
+    name = games.find(a.game)["name"]
+    text = ledger.status(name, a.suspect or "", a.next or "")
+    return {"line": text}, text
+
+
+def do_report(a):
+    s = scan.scan(games.find(a.game))
+    r = ledger.quit_check(s["name"], timer_fits(s), rungs(s))
+    if not r["ok"]:
+        raise Fail("No report yet.\n" + ledger.quit_text(r))
+    text = ledger.report(s["name"], [m for m in changes.history() if m["game"] == s["name"]])
+    return {"report": text}, text
+
+
+def do_shots(a):
+    s = scan.scan(games.find(a.game))
+    spot = storage.home() / "looks" / f"{time.strftime('%Y%m%d-%H%M%S')}-{a.name}"
+    got = win.shots(a.process or exe_of(s), spot, a.name, a.count, a.every)
+    return [str(p) for p in got], "\n".join(["Open them and look: sharp? right place? any overlay in a corner?"] + [f"  {p}" for p in got])
+
+
+def do_crash(a):
+    if Path(a.game).suffix.lower() in (".dmp", ".mdmp") and Path(a.game).is_file():
+        files, puts = [Path(a.game)], []
+    else:
+        s = scan.scan(games.find(a.game))
+        files = crash.newest(s["name"], Path(s["path"]), exe_of(s), a.days)
+        puts = [Path(f["path"]).name for m in installed(s["name"]) for f in m.get("files", []) if f["path"].lower().endswith(".dll")]
+        if not files:
+            raise Fail(f"No crash file from the last {a.days:g} days. Windows writes one to %LOCALAPPDATA%\\CrashDumps only when that is switched on; the lab's own notes: `fps lab status`.")
+    r = crash.read(files[0])
+    r["ours"] = crash.ours(r, puts)
+    return r, crash.describe(r, puts) + (f"\n{len(files) - 1} older ones: " + ", ".join(p.name for p in files[1:6]) if files[1:] else "")
+
+
+def opened(a):
+    s = scan.scan(games.find(a.game))
+    if s["anticheat"]:
+        raise Fail(f"{s['name']} uses {', '.join(s['anticheat'])}, which treats reading its memory as an attack. Not done.")
+    return s, *live.open_game(exe_of(s), s["exe"])
+
+
+def do_live(a):
+    s, main_, mods_, p = opened(a)
+    try:
+        if a.text:
+            r = live.text(main_, a.text)
+            L = []
+            for x in r:
+                L.append(f"\"{x['text']}\" at {x['at']:#x}")
+                L += [f"  used by code at {u['at']:#x}, in the function at {u['in']:#x}" for u in x["code"]]
+                L += [f"  table entry at {t['at']:#x}: " + "  ".join(f"{v['at']:#x}={v['i']}" + (f"/{v['f']}" if v["f"] else "") for v in t["values"]) for t in x["pointers"]]
+            return r, "\n".join(L) or "That name is not in the exe." + ("" if p else " (Read from the file. Some games are packed there: try again while it runs.)")
+        if not p:
+            raise Fail("The game is not running.")
+        if a.peek:
+            r = live.peek(p, main_, a.peek)
+            return r, "\n".join(f"{x['at']}:{x['type']} = {x['value']}" for x in r)
+        if a.find is None:
+            raise Fail("Give --text, --find or --peek.")
+        r = live.search(p, main_, a.find, a.type, lab.folder(s["name"]).name, a.again)
+        return {"places": len(r), "at": [f"{x:#x}" for x in r[:50]]}, f"{len(r)} places hold {a.find:g}" + (": " + ", ".join(f"{x:#x}" for x in r[:20]) if r else ".") + (
+            "\nChange it in the game's menu, then search again with the new value and --again." if len(r) > 5 else f"\nTry one: {ME} lab try \"{a.game}\" \"<what>\" --mem {r[0]:#x}:{a.type}={a.find:g},<other value>" if r else "")
+    finally:
+        if p:
+            p.close()
+
+
+def do_code(a):
+    _, main_, mods_, p = opened(a)
+    try:
+        m, rva = live.address(a.address, mods_, main_)
+        r = live.code(m, rva)
+        L = [f"{r['name']}, {r['size']} bytes" + ("" if p else " (from the file; packed games show nonsense here, then read it while the game runs)")]
+        L += [f"  {x['at']:#x}  {x['text']}" for x in r["code"][:a.lines]] + ([f"  ... {max(0, len(r['code']) - a.lines) + r['more']} more"] if len(r["code"]) > a.lines or r["more"] else [])
+        if a.callers:
+            r["callers"] = live.users(m, r["start"])
+            L += [f"{len(r['callers'])} places use it:"] + [f"  {u['at']:#x} {u['how']} it, in the function at {u['in']:#x}" for u in r["callers"][:30]]
+        return r, "\n".join(L + ["To replace or time it: " + r["detour"]])
+    finally:
+        if p:
+            p.close()
+
+
+def do_shader(a):
+    where = lab.folder(games.find(a.game)["name"])
+    if a.what == "show":
+        text = shader.show(where, a.hash)
+        return {"code": text}, text
+    if not a.source:
+        raise Fail("--source: your .hlsl file.")
+    p = shader.build(Path(a.source), a.hash, a.target, where / "replace", a.entry)
+    return {"file": str(p)}, f"Built {p}\nCompare it with the game's own, inside the running game: {ME} lab try \"{a.game}\" \"<what>\" --shader {a.hash}"
 
 
 def do_compact(a):
@@ -376,6 +689,11 @@ def main(argv=None) -> int:
         c = sub.add_parser(name, help=text, description=text, parents=[common])
         c.set_defaults(fn=fn)
         return c
+
+    def picture(c):
+        c.add_argument("--same-picture", action="store_true", help="the picture stays as it is")
+        c.add_argument("--trade", metavar="WHAT", help="what gets worse in the picture, or: generated frames. Locked until quit-check passes")
+        c.add_argument("--user-asked", metavar="WORDS", help="the user asked for exactly this: their words")
     cmd("games", do_games, "list installed games (Steam, Epic, GOG, Ubisoft, Xbox)")
     c = cmd("scan", do_scan, "what a game is made of, and which known fixes match it")
     c.add_argument("game", help="name, folder or exe")
@@ -385,6 +703,7 @@ def main(argv=None) -> int:
     c.add_argument("game")
     c.add_argument("--complaint", help="what the user said is wrong, in their words")
     c.add_argument("--times", default="10x")
+    c.add_argument("--fps", type=float, help="the frame rate to reach; without it, what the screen can show")
     c = cmd("bench", do_bench, "record frame times and compare them honestly")
     b = c.add_subparsers(dest="what", required=True)
     b.add_parser("setup", parents=[common], help="download PresentMon and explain the one-time permission")
@@ -397,9 +716,16 @@ def main(argv=None) -> int:
             x.add_argument("--runs", type=int, default=3)
             x.add_argument("--seconds", type=int, default=60)
             x.add_argument("--delay", type=int, default=5)
+            x.add_argument("--benchmark", action="store_true", help="this is the game's built-in benchmark, not the real game")
+            x.add_argument("--trade", action="store_true", help="the picture is lower than the user's own settings, or frames are generated")
+            x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
         x.add_argument("--label", required=True, help="baseline, dxvk, ...")
         x.add_argument("--scene", help="the exact spot, so it can be repeated")
         x.add_argument("--process", help="exe name, if the scan picked the wrong one")
+    x = b.add_parser("same", parents=[common], help="does the built-in benchmark work like the real game?")
+    x.add_argument("game")
+    x.add_argument("benchmark", help="label recorded with --benchmark")
+    x.add_argument("real", help="label recorded in the user's own spot")
     x = b.add_parser("compare", parents=[common])
     x.add_argument("game")
     x.add_argument("before")
@@ -420,9 +746,106 @@ def main(argv=None) -> int:
     c.add_argument("--dry-run", action="store_true")
     c.add_argument("--anticheat-is-off", action="store_true",
                    help="only when the user confirmed they start the game offline with anti-cheat disabled")
+    picture(c)
     c = cmd("launch", do_launch, "start the game through its own store, so it is signed in")
     c.add_argument("game")
     c.add_argument("options", nargs="*", help="launch options, after --")
+    c.add_argument("--told", metavar="TEXT", help="what you told the user before this start: how long, what they will see, what to do")
+    c = cmd("stop", do_stop, "ask the game to close, the polite way; never by force")
+    c.add_argument("game")
+    c = cmd("lab", do_lab, "keep the game open and try ideas inside it: change, build, compare on against off, about 15 seconds each")
+    b = c.add_subparsers(dest="what", required=True)
+    for name, text in (("new", "put the lab into the game (undo: lab off)"), ("try", "one idea: flips it on and off while the game runs, and says what it gives"),
+                       ("look", "does the picture change? same spot, on and off, judged by Butteraugli"), ("set", "hold keys at a value while playing; none: back to normal"),
+                       ("prove", "three runs with it and three without, in turns, in one start of the game: the proof"), ("keep", "make the lab's code a patch of its own"), ("status", "is it in, does it answer, what happened last"), ("off", "take the lab out of the game")):
+        x = b.add_parser(name, parents=[common], help=text, description=text)
+        x.add_argument("game")
+        if name == "new":
+            x.add_argument("--proxy", help="which DLL to stand in for")
+            x.add_argument("--ready", metavar="PATCH", help="start from a finished patch: " + ", ".join(patch.ready()))
+            x.add_argument("--no-timer", action="store_true", help="without the stopwatch for graphics steps")
+        if name == "try":
+            x.add_argument("idea", help="one sentence")
+            x.add_argument("--step", help="which step of the price list this is about; the result then goes into the books")
+            x.add_argument("--cure", help="kind of cure: " + ", ".join(lab.CURES))
+            x.add_argument("--free", action="store_true", help="not a cure, only the question: what if this step cost nothing?")
+            x.add_argument("--seconds", type=float, default=20, help="at most; it stops as soon as the answer is clear")
+            x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
+        if name == "prove":
+            x.add_argument("--name", required=True, help="the runs are saved as <name>-off and <name>-on")
+            x.add_argument("--scene", required=True, help="the exact spot; stand still there")
+            x.add_argument("--runs", type=int, default=3)
+            x.add_argument("--seconds", type=float, default=30, help="per run")
+            x.add_argument("--same-picture", action="store_true", help="checked with `lab look`")
+            x.add_argument("--trade", metavar="WHAT", help="what gets worse in the picture; then it never counts as the best result")
+            x.add_argument("--background", action="store_true")
+        if name in ("try", "look", "prove"):
+            x.add_argument("--flip", action="append", default=[], metavar="KEY[=0,1]", help="a key of patch.c, with a value per side")
+            x.add_argument("--mem", action="append", default=[], metavar="0xADDR:f=1,0.5", help="a value in memory (f, i, d, b)")
+            x.add_argument("--code", action="append", default=[], metavar="0xADDR=C3", help="other bytes over a function's start; C3 returns at once")
+            x.add_argument("--skip", action="append", default=[], metavar="STEP", help="leave out graphics steps: shader hash, part of the name, or 4096x4096")
+            x.add_argument("--shader", action="append", default=[], metavar="HASH", help="your version of a shader, built with `shader build`")
+        if name in ("set", "keep"):
+            x.add_argument("values", nargs="*", metavar="KEY=VALUE")
+        if name == "keep":
+            x.add_argument("--name", required=True)
+    x = b.add_parser("selftest", parents=[common], help="does the lab work on this PC? tries it on two pretend games")
+    x.add_argument("--api", default="d3d11", choices=["d3d11", "d3d9", "d3d9ex", "gl"])
+    x.add_argument("--bits", type=int, default=64, choices=[64, 32])
+    x.add_argument("--warp", action="store_true", help="without a graphics card")
+    c = cmd("price", do_price, "the price list: what every step of a frame costs, on the processor and on the graphics card")
+    c.add_argument("game")
+    c.add_argument("--profile", metavar="LABEL", help="take the processor's side from this profile")
+    c.add_argument("--gpu", nargs="?", const=True, metavar="FILE", help="take the graphics side from the timer in the lab (or from this timer or file)")
+    c.add_argument("--last", type=float, default=20, metavar="S", help="with --gpu: the last seconds of the recording")
+    c.add_argument("--gpu-steps", nargs="+", metavar="NAME=MS", help="the graphics side by hand, from RenderDoc, PIX or Nsight")
+    c.add_argument("--cpu-steps", nargs="+", metavar="NAME=MS")
+    c.add_argument("--source", default="", help="which tool those come from")
+    c.add_argument("--fps", type=float, help="the frame rate while it was measured")
+    c = cmd("tried", do_tried, "put a measured result in the books: which step, which kind of cure, what came out")
+    c.add_argument("game")
+    c.add_argument("--step", required=True, help="part of its name in the price list, or \"hitch at 12 s\"")
+    c.add_argument("--cure", help=", ".join(lab.CURES))
+    c.add_argument("--proof", required=True, help="lab:<number of the try>, or bench:<label before>:<label after>")
+    c.add_argument("--why-not", help="why a step that would give something is not cured; needs a free test as proof")
+    c.add_argument("--what", help="what you did, in one line")
+    c = cmd("quit-check", do_quit_check, "may the work stop? lists what is still open")
+    c.add_argument("game")
+    c.add_argument("--user-said-stop", metavar="WORDS", help="only when the user said so: their words")
+    c = cmd("status", do_status, "one line for the user, from the books. Send it at least every 10 minutes")
+    c.add_argument("game")
+    c.add_argument("--suspect", help="what you think costs most now")
+    c.add_argument("--next", help="what you do next")
+    c = cmd("report", do_report, "the final report, from the books; refuses until quit-check passes")
+    c.add_argument("game")
+    c = cmd("shots", do_shots, "pictures of the running game")
+    c.add_argument("game")
+    c.add_argument("--name", default="shot")
+    c.add_argument("--count", type=int, default=1)
+    c.add_argument("--every", type=float, default=0.5, metavar="S")
+    c.add_argument("--process")
+    c = cmd("crash", do_crash, "read the game's newest crash file: what, where, who called it, and is it our patch")
+    c.add_argument("game", help="the game, or a .dmp file")
+    c.add_argument("--days", type=float, default=2)
+    c = cmd("live", do_live, "look into the running game: where a setting lives, and its value now")
+    c.add_argument("game")
+    c.add_argument("--text", metavar="NAME", help="find a setting's name, the code that uses it and the values next to it")
+    c.add_argument("--find", type=float, metavar="VALUE", help="every place in memory with this value")
+    c.add_argument("--again", action="store_true", help="only among the places found last time")
+    c.add_argument("--type", choices=list(live.TYPES), default="f", help="f number with a point, i whole number, d long number, b one byte")
+    c.add_argument("--peek", nargs="+", metavar="0xADDR:f")
+    c = cmd("code", do_code, "a function's machine code, who calls it, and the line that lets you replace it")
+    c.add_argument("game")
+    c.add_argument("address", help="0x1234 in the exe, or engine.dll+0x1234")
+    c.add_argument("--callers", action="store_true")
+    c.add_argument("--lines", type=int, default=80)
+    c = cmd("shader", do_shader, "read a graphics shader the timer saved, or build your own version of it")
+    c.add_argument("what", choices=["show", "build"])
+    c.add_argument("game")
+    c.add_argument("hash", help="from the price list with --detail")
+    c.add_argument("--source", help="your .hlsl file")
+    c.add_argument("--target", default="cs_5_1", help="cs_5_1, ps_6_0, ...")
+    c.add_argument("--entry", default="main")
     c = cmd("profile", do_profile, "which functions in the running game eat the time, and which one is stuck during a hitch")
     c.add_argument("game")
     c.add_argument("--label", default="last")
@@ -442,6 +865,15 @@ def main(argv=None) -> int:
     c.add_argument("game", nargs="?")
     c.add_argument("--name", required=True)
     c.add_argument("--proxy", help="which DLL to stand in for; the default is the first that fits")
+    c.add_argument("--ready", metavar="PATCH", help="start from a finished patch: " + ", ".join(patch.ready()))
+    c.add_argument("--gpu-timer", action="store_true", help="a stopwatch for every graphics step of a Direct3D 12 game; read it with `gpu`")
+    c = cmd("gpu", do_gpu, "price list of every graphics step, from the timer made with `patch new --gpu-timer`")
+    c.add_argument("name", help="the timer's name, or a gpu-steps.txt")
+    c.add_argument("--from", dest="start", type=float, default=0, metavar="S", help="seconds after the first picture")
+    c.add_argument("--to", dest="end", type=float, default=1e9, metavar="S")
+    c.add_argument("--detail", action="store_true", help="a row per shader instead of per target")
+    c.add_argument("--only", metavar="TEXT", help="only steps with this in their name or size, such as 4096x4096")
+    c.add_argument("--top", type=int, default=20)
     c = cmd("snapshot", do_snapshot, "remember a game folder before running someone else's installer; --done right after it")
     c.add_argument("game", help="the game, or with --done the snapshot's id")
     c.add_argument("--name")
@@ -451,6 +883,7 @@ def main(argv=None) -> int:
     c.add_argument("--what", required=True, help="where and which, e.g. 'Graphics menu, shadow quality'")
     c.add_argument("--was", required=True)
     c.add_argument("--now", required=True)
+    picture(c)
     c = cmd("changes", do_changes, "everything this tool changed")
     c.add_argument("id", nargs="?")
     c = cmd("undo", do_undo, "put files back")
@@ -490,9 +923,16 @@ def main(argv=None) -> int:
                 pass  # housekeeping never gets in the way
     except Fail as e:
         print(json.dumps({"error": str(e)}) if a.json else f"error: {e}", file=sys.stdout if a.json else sys.stderr)
+        remind(a)
         return 1
     print(json.dumps(data, indent=1, ensure_ascii=False) if a.json else text)
+    remind(a)
     return 0
+
+
+def remind(a) -> None:
+    if a.cmd not in ("status", "uninstall") and (text := ledger.due()):
+        print(text, file=sys.stderr)
 
 
 if __name__ == "__main__":

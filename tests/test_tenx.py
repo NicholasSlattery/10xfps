@@ -18,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, compact, games, github, goal, kb, launch, look, patch, pe, profile, scan, storage, wiki  # noqa: E402
+from tenx import Fail, bench, caps, changes, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, profile, scan, storage, wiki, win  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -189,6 +189,9 @@ class Bench(Base):
 
     def test_cli_round_trip(self):
         fake_exe(self.game / "Some.exe")
+        code, _, err = cli("bench", "import", str(self.game), "x.csv", "--label", "baseline")
+        self.assertEqual((code, "No goal yet" in err), (1, True))
+        self.assertEqual(cli("goal", str(self.game), "--complaint", "slow", "--fps", "200")[0], 0)
         for label, ms in (("baseline", 20.0), ("fix", 10.0)):
             files = [str(self.csv(f"{label}{i}.csv", [ms + i / 100] * 300)) for i in range(3)]
             self.assertEqual(cli("bench", "import", str(self.game), *files, "--label", label, "--scene", "s")[0], 0)
@@ -527,7 +530,7 @@ class EngineWork(Base):
     """Find a slow function and a hitch in a real program without symbols, then cure the hitch with a built patch."""
 
     def test_profile_then_patch(self):
-        toy = ROOT / "tests/toy"
+        toy = patch.TEMPLATES / "toy"
         self.game.mkdir()
         try:
             patch.build("nothing")
@@ -565,8 +568,11 @@ class EngineWork(Base):
         scanned["exe"], scanned["anticheat"] = str(exe), []
         folder = patch.new(scanned, "fur-fix")
         src = (folder / "patch.c").read_text("utf-8")
-        src = src.replace("static void install(void) {", "static int my_fur(int i) { return i; }\nstatic void install(void) {")
-        src = src.replace("    /*\n    if", '    if (on("fur")) say("fur: %s", hook_import(game, "engine.dll", "load_fur", my_fur) ? "active" : "NOT active");\n    /*\n    if')
+        src = src.replace("static void install(void) {", """typedef int (*Fur)(int); static Fur real_fur;
+static int my_fur(int i) { return on("fur") ? i : real_fur(i); }
+static void install(void) {""")
+        src = src.replace("    (void)game;\n", """    real_fur = (Fur)hook_import(game, "engine.dll", "load_fur", my_fur);
+    say("fur: %s", real_fur ? "active" : "NOT active");\n""")
         (folder / "patch.c").write_text(src, "utf-8")
         (folder / "fur-fix.ini").write_text("[patches]\nfur=1\n")
         b = patch.build("fur-fix")
@@ -587,6 +593,258 @@ class EngineWork(Base):
             patch.new({"anticheat": ["BattlEye"], "name": "X"}, "abc")
 
 
+def runs(game, label, fps_list, **more):
+    for f in fps_list:
+        bench.save(game, label, {"avg_fps": f, "low1_fps": f / 2, "low01_fps": f / 3, "hitches_per_min": 0, "limit": "gpu", "spots": [], "cap": None}, "s", **more)
+
+
+class Books(Base):
+    """The goal, the price list, and whether it is allowed to stop."""
+
+    def setUp(self):
+        super().setUp()
+        fake_exe(self.game / "Some.exe", ["d3d12.dll"])
+        self.name = "Some Game"
+        cli("goal", str(self.game), "--complaint", "slow", "--fps", "120")
+        self.price("gpu", ["shadows=4", "fog=2", "tiny=0.01"])
+        self.price("cpu", ["sort=3", "ai=1"])
+        runs(self.name, "baseline", [60, 61, 62])
+
+    def price(self, which, steps):
+        ledger.price_by_hand(self.name, which, 60, steps, "test")
+
+    def lab_try(self, verdict, gain, free=False):
+        lab.folder(self.name).mkdir(parents=True, exist_ok=True)
+        p = lab.folder(self.name) / "state.json"
+        s = json.loads(p.read_text()) if p.is_file() else {"game": self.name, "tries": [], "change": None}
+        s["tries"].append({"id": len(s["tries"]) + 1, "verdict": verdict, "gain": gain, "free": free, "what": "idea"})
+        p.write_text(json.dumps(s))
+        return f"lab:{len(s['tries'])}"
+
+    def check(self):
+        return ledger.quit_check(self.name, True)
+
+    def test_no_stopping_before_the_dear_steps_are_dealt_with(self):
+        r = self.check()
+        self.assertFalse(r["ok"])
+        self.assertEqual([x.split(": ")[0].split()[-1] for x in r["open"]], ["shadows", "fog"])  # the limit is the graphics card, and "tiny" is too small
+        ledger.tried(self.name, "shadows", "", self.lab_try("nothing", 0.001, True))
+        self.assertEqual(len(self.check()["open"]), 1)  # free would give nothing: done with it
+        ledger.tried(self.name, "fog", "reuse", self.lab_try("nothing", 0.0))
+        self.assertIn("Try another kind", self.check()["open"][0])
+        ledger.tried(self.name, "fog", "half-rate", self.lab_try("slower", -0.02))
+        self.assertTrue(self.check()["ok"])
+        self.assertEqual(cli("report", str(self.game))[0], 0)
+
+    def test_a_lab_win_is_not_a_proof(self):
+        ledger.tried(self.name, "shadows", "", self.lab_try("nothing", 0.0, True))
+        ledger.tried(self.name, "fog", "reuse", self.lab_try("faster", 0.1))
+        self.assertIn("not proven", " ".join(self.check()["open"]))
+        runs(self.name, "fog-on", [61, 60, 62])
+        ledger.tried(self.name, "fog", "reuse", "bench:baseline:fog-on")  # 3 runs say: nothing. That overrules the lab
+        self.assertIn("one cure failed", " ".join(self.check()["open"]))
+
+    def test_a_win_makes_the_price_list_old(self):
+        for s in ("shadows", "fog"):
+            ledger.tried(self.name, s, "", self.lab_try("nothing", 0.0, True))
+        runs(self.name, "won", [80, 81, 82])
+        ledger.tried(self.name, "fog", "cache", "bench:baseline:won")
+        self.assertIn("older than the last win", " ".join(self.check()["open"]))
+
+    def test_words_are_no_proof(self):
+        for proof in ("it felt faster", "lab:99", "bench:baseline:nope", "none:there is nothing to do here"):
+            with self.assertRaises(Fail):
+                ledger.tried(self.name, "fog", "reuse", proof)
+        with self.assertRaisesRegex(Fail, "no answer"):
+            ledger.tried(self.name, "fog", "reuse", self.lab_try("too noisy", 0.1))
+
+    def test_target_reached_but_not_with_hitches_a_foreign_benchmark_or_a_trade(self):
+        runs(self.name, "low", [150, 151, 152], trade=True)
+        self.assertEqual(ledger.best(self.name)[0], 61)
+        runs(self.name, "bench", [130, 131, 132], built_in=True)
+        self.assertIn("built-in benchmark", " ".join(self.check()["open"]))
+        runs(self.name, "real", [100, 101, 102])
+        self.assertIn("NOT THE SAME", cli("bench", "same", str(self.game), "bench", "real")[1])
+        self.assertIn("does not work like", " ".join(self.check()["open"]))
+        runs(self.name, "final", [140, 141, 142])
+        self.assertTrue(self.check()["ok"])
+        for f in (150, 151, 152):
+            bench.save(self.name, "hitchy", {"avg_fps": f, "low1_fps": 9, "low01_fps": 9, "hitches_per_min": 9, "limit": "gpu", "spots": [[12.0, 100, 7]], "cap": None}, "s")
+        self.assertIn("Same-spot hitches", " ".join(self.check()["open"]))
+
+    def test_trades_are_locked_until_then(self):
+        args = ("apply", str(self.game), "--name", "low", "--ini", "game.ini::Video::shadows=0")
+        self.assertIn("change the picture", cli(*args)[2])
+        self.assertIn("locked", cli(*args, "--trade", "no shadows")[2])
+        self.assertIn("locked", cli("apply", str(self.game), "--name", "fg", "--ini", "game.ini::Video::FrameGen=1", "--same-picture")[2])
+        self.assertEqual(changes.history(), [])
+        self.assertEqual(cli(*args, "--trade", "no shadows", "--user-asked", "turn shadows off please")[0], 0)
+        self.assertEqual(changes.history()[0]["trade"], "no shadows")
+        ledger.stop(self.name, "that is enough")
+        self.assertTrue(self.check()["ok"])
+        self.assertIn("that is enough", cli("report", str(self.game))[1])
+
+    def test_a_proven_trade_is_reported_as_one(self):
+        runs(self.name, "low-on", [130, 131, 132], trade=True)
+        t = ledger.tried(self.name, "fog", "half-rate", "bench:baseline:low-on")
+        self.assertTrue(t["trade"])
+        self.assertFalse(self.check()["ok"])  # above the target, but not for free
+        ledger.stop(self.name, "stop")
+        text = cli("report", str(self.game))[1]
+        self.assertIn("+115%, proven", text.split("## Trades")[1])
+        self.assertIn("- none", text.split("## Proven")[1].split("##")[0])
+
+    def test_a_label_belongs_to_one_set_of_changes(self):
+        runs(self.name, "x", [60], installed=["a"])
+        with self.assertRaisesRegex(Fail, "new label"):
+            runs(self.name, "x", [60], installed=["a", "b"])
+        runs(self.name, "y", [70, 71, 72], installed=["a", "b", "c"])
+        runs(self.name, "x", [60, 61], installed=["a"])
+        self.assertIn("More than one change", " ".join(bench.compare(self.name, "x", "y")["notes"]))
+
+    def test_the_user_hears_something(self):
+        self.assertIsNone(ledger.due())
+        b = ledger.read(self.name)
+        b["said"] -= 700
+        ledger.write(b)
+        self.assertIn("STATUS DUE", cli("games")[2])
+        self.assertIn("goal 120", cli("status", str(self.game), "--next", "the fog")[1])
+        self.assertIsNone(ledger.due())
+
+    def test_no_start_before_the_user_was_told(self):
+        with mock.patch.object(launch, "start") as start:
+            code, _, err = cli("launch", str(self.game))
+            self.assertEqual((code, start.called), (1, False))
+            self.assertIn("Tell the user first", err)
+            start.return_value = {"exe": "Some.exe", "through": "folder", "problem": "", "seconds": 30}
+            self.assertEqual(cli("launch", str(self.game), "--told", "It takes two minutes, please stand still")[0], 0)
+        self.assertEqual(ledger.read(self.name)["launches"], 1)
+
+    def test_with_anticheat_the_work_is_around_the_game(self):
+        ledger.set_goal(self.name, "10x", None, 120, True)
+        r = ledger.quit_check(self.name, False, ledger.CAREFUL)
+        self.assertEqual(len(r["open"]), 3)
+        for x in ledger.CAREFUL:
+            ledger.tried(self.name, x, "", "none:looked, and all of it is as it should be")
+        self.assertTrue(ledger.quit_check(self.name, False, ledger.CAREFUL)["ok"])
+
+
+class Lab(Base):
+    def rows(self, a, b, n=20, number=3, build="abc", noise=0.0):
+        r = random.Random(2)
+        side = lambda i: (i % 2) ^ (i // 2 % 2)  # noqa: E731  A B B A
+        return [["B", str(number), build, str(side(i)), "32", str(32 * (b if side(i) else a) * (1 + r.gauss(0, noise))), "20"] for i in range(n)]
+
+    def verdict(self, *a, **k):
+        return lab.judge(lab.blocks(self.rows(*a, **k), 3, "abc"), 2)[1]
+
+    def test_judge(self):
+        self.assertEqual((self.verdict(10, 8, noise=0.02)["verdict"], round(self.verdict(10, 8)["gain"], 2)), ("faster", 0.25))
+        self.assertEqual(self.verdict(8, 10, noise=0.02)["verdict"], "slower")
+        self.assertEqual(self.verdict(10, 10, noise=0.004, n=60)["verdict"], "nothing")
+        self.assertEqual(self.verdict(10, 9.9, noise=0.2)["verdict"], "too noisy")
+        self.assertEqual(self.verdict(10, 8, n=6)["verdict"], "too short")
+
+    def test_a_drift_does_not_win(self):
+        rows = [["B", "3", "abc", str((i % 2) ^ (i // 2 % 2)), "32", str(320 * (1 + i * 0.004)), "20"] for i in range(60)]  # a laptop that heats up
+        self.assertNotIn(lab.judge(lab.blocks(rows, 3, "abc"), 2)[1]["verdict"], ("faster", "slower"))
+
+    def test_results_of_another_build_or_try_never_count(self):
+        rows = self.rows(10, 5, number=2) + self.rows(10, 5, build="old") + self.rows(10, 10)
+        self.assertEqual(len(lab.blocks(rows, 3, "abc")), 20)
+
+    def test_wishes(self):
+        (self.tmp / "patch.c").write_text('if (on("fog")) x();')
+        items, sides, keys = lab.wishes(self.tmp, flips=["fog=0,1,2"], mem=["0x10:f=25,12.5"], code=["engine.dll+0x20=C3"], skip=["4096x4096"])
+        self.assertEqual((items, sides, keys), (["p fog 0 1 2", "m 0x10 f 25 12.5", "c engine.dll+0x20 - C3", "s 4096x4096"], 3, ["fog"]))
+        for bad in ({"flips": ["fgo"]}, {"mem": ["0x10=3"]}, {"code": ["0x10=C"]}, {}):
+            with self.assertRaises(Fail):
+                lab.wishes(self.tmp, **bad)
+
+    def test_leaving_work_out_is_never_a_win(self):
+        with mock.patch.object(lab, "state", return_value={"game": "g", "exe": "x.exe", "bits": 64, "timer": True, "set": {}}), mock.patch.object(lab, "connect"):
+            for wish in ({"skip": ["4096x4096"]}, {"code": ["0x10=C3"]}):
+                with self.assertRaisesRegex(Fail, "not a cure"):
+                    lab.prove("g", "x", 3, 1, [], "s", **wish)
+
+    def test_refused_with_anticheat(self):
+        fake_exe(self.game / "Some.exe", ["d3d12.dll"])
+        (self.game / "BattlEye").mkdir()
+        fake_exe(self.game / "BattlEye/BEClient_x64.dll")
+        cli("goal", str(self.game))
+        for args in (("lab", "new"), ("live", "--text", "fov"), ("code", "0x1000")):
+            code, _, err = cli(args[0], *([args[1], str(self.game)] if args[0] == "lab" else [str(self.game), *args[1:]]))
+            self.assertEqual((code, "BattlEye" in err), (1, True), args)
+        self.assertEqual(changes.history(), [])
+
+    def test_the_real_size_is_read_from_the_graphics_steps(self):
+        steps = [{"step": "draw into 4096x4096, depth only", "ms": [3.0]}, {"step": "draw into 1485x835, 5 targets", "ms": [2.0]}, {"step": "draw into 2560x1440, 1 target", "ms": [1.0]}]
+        self.assertEqual(gpu.drawn_at({"steps": steps}), "1485x835")
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_everything_compiles_without_warnings(self):
+        try:
+            patch.compiler(64)
+        except Fail:
+            self.skipTest("no C compiler")
+        fake_exe(self.game / "Some.exe", ["d3d12.dll"])
+        for bits in (64, 32):
+            for timer in (True, False) if bits == 64 else (False,):
+                scanned = {"name": "Some Game", "exe": str(self.game / "Some.exe"), "anticheat": [], "apis": ["d3d12"]}
+                where = self.tmp / f"{bits}{timer}"
+                self.assertTrue(lab._loader(where, scanned, "winmm", bits, timer).is_file())
+        for name, exe in patch.ready().items():
+            fake_exe(self.game / exe, ["winmm.dll"])
+            patch.new({**self.scan(), "anticheat": [], "bits": 64, "exe": str(self.game / exe)}, "t-" + name[:20], "winmm", name)
+            self.assertEqual(len(patch.build("t-" + name[:20])["build"]), 8)
+
+    @unittest.skipUnless(sys.platform == "win32" and not os.environ.get("CI"), "needs a desktop")
+    def test_on_pretend_games(self):
+        try:
+            patch.compiler(64)
+        except Fail:
+            self.skipTest("no C compiler")
+        r = lab.selftest()
+        self.assertTrue(r["ok"], r)
+        self.assertEqual(changes.history(), [])
+        self.assertEqual([p.name for p in (storage.home() / "lab").iterdir()], ["selftest.json"])
+
+
+@unittest.skipUnless(sys.platform == "win32" and not os.environ.get("CI"), "needs a desktop")
+class Running(Base):
+    """A real program: its window, its memory, its code, and its crash."""
+
+    def test_look_inside_and_crash(self):
+        self.game.mkdir()
+        shutil.copyfile(patch.TEMPLATES / "toy/frames.c", self.game / "frames.c")
+        try:
+            exe = patch.cl(self.game, "frames.c", "tenxframes.exe", 64, dll=False, libs=("user32.lib", "gdi32.lib", "winmm.lib"))
+        except Fail:
+            self.skipTest("no C compiler")
+        game = subprocess.Popen([str(exe), "none", "8", "crash"], cwd=self.game, stdout=subprocess.DEVNULL)
+        try:
+            time.sleep(1)
+            self.assertTrue(win.is_running("tenxframes.exe"))
+            main, _, p = live.open_game("tenxframes.exe", str(exe))
+            at = lab._export(exe, "quality")
+            self.assertEqual(live.peek(p, main, [f"{at:#x}:f"])[0]["value"], 4.0)
+            self.assertIn(at, live.search(p, main, 4.0, "f", "toy", False))
+            self.assertIn("detour(", live.code(main, lab._export(exe, "work"))["detour"])
+            p.close()
+            with win.Watchdog("tenxframes.exe", focus=False) as dog:
+                dog.check()
+                with self.assertRaisesRegex(Fail, "STOPPED EARLY"):
+                    dog.sleep(15)
+        finally:
+            game.kill()
+            game.wait()
+        dump = crash.newest("Some Game", self.game, "tenxframes.exe")[0]
+        r = crash.read(dump)
+        self.assertEqual(r["code"], "0xc0000005")
+        self.assertTrue(r["at"].startswith("tenxframes.exe"))
+        self.assertEqual(crash.ours({**r, "calls": ["winmm.dll+0x10"]}, ["winmm.dll"]), ["winmm.dll+0x10"])
+
+
 class Storage(Modded):
     def old(self, rel, n=10, days=30):
         p = storage.home() / rel
@@ -601,11 +859,11 @@ class Storage(Modded):
         m = changes.apply(self.scan(), "t", [], ["game.ini::Video::vsync=0"])
         backup = next((storage.home() / "changes" / m["id"] / "files").iterdir())
         os.utime(backup.parent, (0, 0))
-        gone = [self.old(x) for x in ("downloads/a_b/v1/x.dll", "looks/h.png", "cache/p.json", "runs/g/raw/1.csv")]
-        kept = [backup, self.old("runs/g/base.json"), self.old("knowledge/n.md"), self.old("tools/a_b/v1/t.exe"),
+        gone = [self.old(x) for x in ("downloads/a_b/v1/x.dll", "looks/h.png", "cache/p.json", "runs/g/raw/1.csv", "gpu/t/gpu-steps.txt", "lab/g/patch-1.dll")]
+        kept = [backup, self.old("runs/g/base.json"), self.old("runs/g/ledger/book.json"), self.old("lab/g/patch.c"), self.old("lab/g/state.json"), self.old("knowledge/n.md"), self.old("tools/a_b/v1/t.exe"),
                 self.old("downloads/a_b/v2/y.dll", days=1.5)]
         storage.tidy()
-        self.assertEqual([p.exists() for p in gone + kept], [False] * 4 + [True] * 5)
+        self.assertEqual([p.exists() for p in gone + kept], [False] * 6 + [True] * 8)
         with mock.patch.object(storage, "LIMIT", 5):
             storage.tidy()
         self.assertFalse(kept[-1].exists())

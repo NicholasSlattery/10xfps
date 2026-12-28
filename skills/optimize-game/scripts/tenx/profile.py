@@ -27,8 +27,11 @@ NONVOL = ("rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8", "r9", "r
 class Symbols:
     """Function names from a .pdb that shipped next to the game. Read locally; no symbol server is asked."""
 
+    made = 0
+
     def __init__(self):
-        self.d, self.h, self.loaded = C.WinDLL("dbghelp"), C.c_void_p(0x10F5), {}
+        Symbols.made += 1  # dbghelp tells its users apart by this number
+        self.d, self.h, self.loaded = C.WinDLL("dbghelp"), C.c_void_p(0x10F5 + 16 * Symbols.made), {}
         self.d.SymInitializeW.argtypes = (C.c_void_p, C.c_wchar_p, C.c_int)
         self.d.SymLoadModuleExW.argtypes = (C.c_void_p, C.c_void_p, C.c_wchar_p, C.c_wchar_p, C.c_uint64, C.c_uint32, C.c_void_p, C.c_uint32)
         self.d.SymLoadModuleExW.restype = C.c_uint64
@@ -50,14 +53,19 @@ class Symbols:
         return self.loaded[m.base]
 
     def name(self, m: "Module", rva: int) -> str:
+        name, off = self.near(m, rva)
+        return "" if off else name
+
+    def near(self, m: "Module", rva: int) -> tuple[str, int]:
+        """The function at or before this address, and how far into it."""
         if not self.open(m):
-            return ""
+            return "", 0
         buf, off = C.create_string_buffer(88 + 2 * 1024), C.c_uint64()
         struct.pack_into("<I", buf, 0, 88)
         struct.pack_into("<I", buf, 80, 1000)
-        if not self.d.SymFromAddrW(self.h, m.base + rva, C.byref(off), buf) or off.value:
-            return ""
-        return buf.raw[84:84 + 2 * struct.unpack_from("<I", buf, 76)[0]].decode("utf-16-le", "replace").rstrip("\0")
+        if not self.d.SymFromAddrW(self.h, m.base + rva, C.byref(off), buf):
+            return "", 0
+        return buf.raw[84:84 + 2 * struct.unpack_from("<I", buf, 76)[0]].decode("utf-16-le", "replace").rstrip("\0"), off.value
 
     def close(self):
         if any(self.loaded.values()):
@@ -154,6 +162,8 @@ class Module:
     def start(self, rva: int) -> int:
         """The first byte of the function this address belongs to; optimizers split functions into chained pieces."""
         e = self.entry(rva)
+        if self.bits != 64 and self.symbols and (near := self.symbols.near(self, rva))[0]:
+            return rva - near[1]
         for _ in range(8):
             if not e:
                 return self._leaf(rva)[0] if self.bits == 64 else self._near(rva)[0]
@@ -310,6 +320,10 @@ class Process:
                 ok = getattr(self.k, nxt)(snap, C.byref(e))
         finally:
             self.k.CloseHandle(snap)
+
+    def close(self) -> None:
+        self.k.CloseHandle(self.h)
+        self.symbols.close()
 
     def _find(self, exe: str) -> int:
         class E(C.Structure):

@@ -37,26 +37,41 @@ ACCESS_HELP = """Windows only lets administrators or members of "Performance Log
 One-time setup, by the user, in a terminal opened with "Run as administrator":
   net localgroup "Performance Log Users" "%USERNAME%" /add      (in PowerShell: "$env:USERNAME")
 Then sign out of Windows and back in. Or start this one command from an administrator terminal.
-No admin rights at all? Record with CapFrameX or the game's own benchmark and use `fps bench import`."""
+Without it: with the lab in the game (`fps lab new`), `fps bench run` and `fps lab prove` count the frames themselves, no permission needed.
+Anti-cheat in the game, so no lab? Record with CapFrameX or the game's own benchmark and use `fps bench import`."""
 
 
-def capture(process: str, seconds: int, delay: int, out: Path) -> None:
+def capture(process: str, seconds: int, delay: int, out: Path, dog=None) -> None:
+    """`dog`: a win.Watchdog; when it finds the game gone or asking something, the recording ends at once."""
     if sys.platform != "win32":
         raise Fail("Live capture is Windows-only. On Linux, log with MangoHud and use `fps bench import`.")
     cmd = [str(presentmon()), "--process_name", process, "--output_file", str(out), "--timed", str(seconds),
            "--terminate_after_timed", "--no_console_stats", "--stop_existing_session", "--session_name", "tenxfps"]
+    r, said = None, ""
     if delay:
         cmd += ["--delay", str(delay)]
     try:
-        r = subprocess.run(cmd, capture_output=True, text=True, timeout=seconds + delay + 60, stdin=subprocess.DEVNULL)
+        r = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
+        end = time.time() + seconds + delay + 60
+        while True:
+            try:
+                said = "".join(x or "" for x in r.communicate(timeout=0.5))
+                break
+            except subprocess.TimeoutExpired:
+                if dog:
+                    dog.check()
+                if time.time() > end:
+                    raise
     except BaseException as e:  # a killed PresentMon leaves its Windows trace running, also after Ctrl+C
+        if isinstance(r, subprocess.Popen):
+            r.kill()
         subprocess.run([str(presentmon()), "--terminate_existing_session", "--session_name", "tenxfps"],
                        capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
         out.unlink(missing_ok=True)
         if isinstance(e, subprocess.TimeoutExpired):
             raise Fail("PresentMon did not finish. The recording was stopped and thrown away.") from e
         raise
-    text = (r.stdout or "") + (r.stderr or "")
+    text = said
     if "access denied" in text.lower() or "access is denied" in text.lower():
         raise Fail(ACCESS_HELP)
     if not out.is_file():
@@ -187,12 +202,18 @@ def runs_dir(game: str) -> Path:
     return d
 
 
-def save(game: str, label: str, m: dict, scene: str | None) -> None:
+def save(game: str, label: str, m: dict, scene: str | None, installed: list[str] | None = None, trade: bool = False, built_in: bool = False) -> None:
+    """`installed`: the changes in the game during this run, so that a comparison can say what it compares."""
     path = runs_dir(game) / f"{label}.json"
     data = json.loads(path.read_text("utf-8")) if path.is_file() else {"game": game, "label": label, "runs": []}
     if scene and data.get("scene") and scene != data["scene"]:
         raise Fail(f"Label {label!r} was recorded in the scene {data['scene']!r}. Use the same scene or a new label.")
     data["scene"] = scene or data.get("scene")
+    if installed is not None:
+        if data["runs"] and "installed" in data and sorted(data["installed"]) != sorted(installed):
+            raise Fail(f"Label {label!r} was recorded with {', '.join(data['installed']) or 'nothing'} installed, now it is {', '.join(installed) or 'nothing'}. Use a new label.")
+        data["installed"] = installed
+    data["trade"], data["built_in"] = trade or data.get("trade", False), built_in or data.get("built_in", False)
     data["runs"].append({**m, "at": time.strftime("%Y-%m-%d %H:%M")})
     path.write_text(json.dumps(data, indent=1), "utf-8")
 
@@ -220,11 +241,28 @@ def judge(a: list[float], b: list[float], higher_is_better: bool) -> tuple[str, 
     return ("better" if (change > 0) == higher_is_better else "worse"), change
 
 
+def same_place(game: str, built_in: str, real: str) -> dict:
+    """Does the built-in benchmark behave like the real game? Some draw far more, or less, than any level does."""
+    a, b = read(game, built_in), read(game, real)
+    fa, fb = (st.fmean(r["avg_fps"] for r in x["runs"]) for x in (a, b))
+    la, lb = ({r.get("limit") for r in x["runs"]} - {None} for x in (a, b))
+    off = fa / fb - 1
+    ok = abs(off) <= 0.1 and (not la or not lb or la == lb)
+    return {"built_in": built_in, "real": real, "fps": [round(fa, 1), round(fb, 1)], "limit": [sorted(la), sorted(lb)], "off": round(off, 3), "ok": ok}
+
+
 def compare(game: str, before: str, after: str) -> dict:
     a, b = read(game, before), read(game, after)
     notes = []
     if a.get("scene") != b.get("scene"):
         notes.append(f"Different scenes ({a.get('scene')!r} and {b.get('scene')!r}): these numbers are not comparable.")
+    ia, ib = a.get("installed"), b.get("installed")
+    if ia is not None and ib is not None:
+        more, less = [x for x in ib if x not in ia], [x for x in ia if x not in ib]
+        between = "Between the two: " + ("; ".join([f"+ {x}" for x in more] + [f"- {x}" for x in less]) or "nothing that this tool installed. Something changed by hand? Write it down with `fps manual`.")
+        extra = [between] + (["More than one change at once: this does not say which of them did it."] if len(more) + len(less) > 1 else [])
+    else:
+        extra = []
     rows = []
     for key, name, up in METRICS:
         va, vb = [r[key] for r in a["runs"]], [r[key] for r in b["runs"]]
@@ -232,6 +270,9 @@ def compare(game: str, before: str, after: str) -> dict:
         rows.append({"metric": name, "before": round(st.fmean(va), 1), "after": round(st.fmean(vb), 1),
                      "change": change, "verdict": verdict if not notes else "not comparable",
                      "range_before": [min(va), max(va)], "range_after": [min(vb), max(vb)]})
+    top = max(r["avg_fps"] for x in (a, b) for r in x["runs"])
+    for r in (r for x in (a, b) for r in x["runs"] if r.get("cap") and top > 1.05 * r["cap"]):  # one side went past it, so it was none
+        r["cap"], r["limit"] = None, "unknown" if r.get("limit") == "cap-or-wait" else r.get("limit")
     la, lb = ({r.get("limit") for r in x["runs"]} - {None} for x in (a, b))
     if "cap-or-wait" in la | lb:
         notes.append("At least one run was held back by a cap or wait. Lift it and record again.")
@@ -239,6 +280,7 @@ def compare(game: str, before: str, after: str) -> dict:
     if capped:
         notes.append(f"Capped at {', '.join(str(c) for c in sorted(capped))} fps: average fps says nothing here. "
                      "Ask the user about the cap (fps kb show beat-the-cap).")
+    notes += extra
     if any(r.get("generated_frames_ignored") for x in (a, b) for r in x["runs"]):
         notes.append("Generated frames were left out: these are frames the game really rendered.")
     return {"game": game, "scene": a.get("scene"), "before": before, "after": after, "runs": [len(a["runs"]), len(b["runs"])],
