@@ -597,7 +597,8 @@ def _stuck(runs: dict, trail: list[tuple[float, list[str], bool]]) -> list[dict]
         if present[x] > 0.5 * len(trail):  # there most of the time: short gaps between calls get missed, and it looks like one long call
             continue
         usual = sorted(q[2] for q in r)[len(r) // 2]
-        moments += [(long, start, i0) for start, i0, long in r if 0.04 <= long < seconds * 0.5 and long > 4 * usual]
+        rare = len(r) <= 3 * seconds and not WAIT.match(x.split("!")[-1])  # slow every time, but seldom called
+        moments += [(long, start, i0) for start, i0, long in r if 0.04 <= long < seconds * 0.5 and (rare or long > 4 * usual)]
     out: list[dict] = []
     for long, start, i0 in sorted(moments, key=lambda m: m[0]):  # shortest first: the tightest frame around the hitch
         if any(o["at"] - 0.03 <= start + long and start <= o["at"] + o["ms"] / 1000 + 0.03 for o in out):
