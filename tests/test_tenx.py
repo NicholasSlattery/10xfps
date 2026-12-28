@@ -3,6 +3,7 @@ import io
 import json
 import os
 import random
+import re
 import shutil
 import struct
 import subprocess
@@ -18,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, profile, scan, storage, wiki, win  # noqa: E402
+from tenx import Fail, bench, caps, changes, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, profile, scan, sensors, storage, wiki, win  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -344,6 +345,17 @@ class Changes(Modded):
             changes.undo(m["id"])
         self.assertEqual(self.ini.read_text(), "updated")
 
+    def test_undo_takes_a_patch_with_its_edited_ini(self):
+        own = self.tmp / "my-patch.ini"
+        own.write_text("[patches]\nx=1\n")
+        m = changes.apply(self.scan(), "t", [str(own)], [])
+        there = self.game / "my-patch.ini"
+        there.write_text("[patches]\nx=0\n")
+        changes.undo(m["id"])
+        self.assertFalse(there.exists())
+        kept = list((Path(os.environ["TENXFPS_HOME"]) / "changes" / m["id"]).rglob("replaced-*my-patch.ini"))
+        self.assertEqual([p.read_text() for p in kept], ["[patches]\nx=0\n"])
+
     def test_anticheat_refuses_code_but_allows_settings(self):
         s = {**self.scan(), "anticheat": ["BattlEye"]}
         with self.assertRaises(Fail):
@@ -608,16 +620,17 @@ class Books(Base):
         cli("goal", str(self.game), "--complaint", "slow", "--fps", "120")
         self.price("gpu", ["shadows=4", "fog=2", "tiny=0.01"])
         self.price("cpu", ["sort=3", "ai=1"])
+        ledger.hunted(self.name, [], True)
         runs(self.name, "baseline", [60, 61, 62])
 
     def price(self, which, steps):
         ledger.price_by_hand(self.name, which, 60, steps, "test")
 
-    def lab_try(self, verdict, gain, free=False):
+    def lab_try(self, verdict, gain, free=False, **more):
         lab.folder(self.name).mkdir(parents=True, exist_ok=True)
         p = lab.folder(self.name) / "state.json"
         s = json.loads(p.read_text()) if p.is_file() else {"game": self.name, "tries": [], "change": None}
-        s["tries"].append({"id": len(s["tries"]) + 1, "verdict": verdict, "gain": gain, "free": free, "what": "idea"})
+        s["tries"].append({"id": len(s["tries"]) + 1, "verdict": verdict, "gain": gain, "free": free, "what": "idea", **more})
         p.write_text(json.dumps(s))
         return f"lab:{len(s['tries'])}"
 
@@ -631,8 +644,9 @@ class Books(Base):
         ledger.tried(self.name, "shadows", "", self.lab_try("nothing", 0.001, True))
         self.assertEqual(len(self.check()["open"]), 1)  # free would give nothing: done with it
         ledger.tried(self.name, "fog", "reuse", self.lab_try("nothing", 0.0))
-        self.assertIn("Try another kind", self.check()["open"][0])
         ledger.tried(self.name, "fog", "half-rate", self.lab_try("slower", -0.02))
+        self.assertIn("nobody tried to replace it whole", self.check()["open"][0])  # two trims are not enough for one of the dearest steps
+        ledger.tried(self.name, "fog", "replace", self.lab_try("nothing", 0.0))
         self.assertTrue(self.check()["ok"])
         self.assertEqual(cli("report", str(self.game))[0], 0)
 
@@ -642,7 +656,14 @@ class Books(Base):
         self.assertIn("not proven", " ".join(self.check()["open"]))
         runs(self.name, "fog-on", [61, 60, 62])
         ledger.tried(self.name, "fog", "reuse", "bench:baseline:fog-on")  # 3 runs say: nothing. That overrules the lab
-        self.assertIn("one cure failed", " ".join(self.check()["open"]))
+        self.assertIn("1 trimmed, nothing gained", " ".join(self.check()["open"]))
+
+    def test_a_small_win_that_is_gone_at_the_second_look(self):
+        ledger.tried(self.name, "fog", "no-wait", self.lab_try("faster", 0.01))
+        self.assertTrue(any("not proven" in x for x in ledger.quit_check(self.name, True)["open"]))
+        ledger.tried(self.name, "fog", "no-wait", self.lab_try("nothing", 0.002))
+        self.assertFalse(any("not proven" in x for x in ledger.quit_check(self.name, True)["open"]))
+        self.assertFalse(ledger.closed(ledger.read(self.name), "fog")[0])
 
     def test_a_win_makes_the_price_list_old(self):
         for s in ("shadows", "fog"):
@@ -708,7 +729,9 @@ class Books(Base):
         b["said"] -= 700
         ledger.write(b)
         self.assertIn("STATUS DUE", cli("games")[2])
-        self.assertIn("goal 120", cli("status", str(self.game), "--next", "the fog")[1])
+        said = cli("status", str(self.game), "--next", "the fog")[1]
+        self.assertIn("1.00x of 10x", said)  # the whole goal and the milestone, never only one of them
+        self.assertIn("610 fps; the user's number: 120 fps", said)
         self.assertIsNone(ledger.due())
 
     def test_no_start_before_the_user_was_told(self):
@@ -720,6 +743,163 @@ class Books(Base):
             self.assertEqual(cli("launch", str(self.game), "--told", "It takes two minutes, please stand still")[0], 0)
         self.assertEqual(ledger.read(self.name)["launches"], 1)
 
+    def test_a_full_screen_is_a_milestone_not_the_end(self):
+        b = ledger.read(self.name)
+        b["goal"]["asked"] = None  # nobody named a number: 120 is only what the screen can show
+        ledger.write(b)
+        runs(self.name, "won", [130, 131, 132])
+        r = self.check()
+        self.assertFalse(r["ok"])
+        self.assertIn("MILESTONE", r["done"][0])
+        self.assertIn("2.15x of 10x", r["progress"])
+        runs(self.name, "dream", [620, 621, 622])
+        self.assertIn("Target reached", " ".join(self.check()["done"]))
+
+    def test_an_easier_place_is_not_a_win(self):
+        for f in (150, 151, 152):
+            bench.save(self.name, "indoors", {"avg_fps": f, "low1_fps": f, "low01_fps": f, "hitches_per_min": 0, "limit": "gpu", "spots": [], "cap": None}, "indoors")
+        r = self.check()
+        self.assertFalse(r["ok"])
+        self.assertIn("another spot", r["open"][0])
+        self.assertIn("1.00x", r["progress"])
+
+    def test_a_joint_proof_is_not_a_gain_of_each(self):
+        runs(self.name, "set-off", [60, 61, 62], installed=["lab"])
+        runs(self.name, "set-on", [70, 71, 72], installed=["lab", "p fog 0 1 (build a)", "p shadows 0 1 (build a)"])
+        with self.assertRaisesRegex(Fail, "2 changes at once"):
+            ledger.tried(self.name, "fog", "skip-hidden", "bench:set-off:set-on")
+        self.lab_try("faster", 0.01, step="fog", cure="skip-hidden")
+        t = ledger.tried(self.name, "fog", "skip-hidden", "bench:set-off:set-on")
+        self.assertEqual((t["own"], t["together"]), (0.01, 2))
+        ok, why = ledger.closed(ledger.read(self.name), "fog")
+        self.assertFalse(ok)  # 1% of 16.7 ms is little of a step that costs 2 ms
+        self.assertIn("92% of its cost is still there", why)
+        ledger.stop(self.name, "stop")
+        self.assertIn("together +16% (2 changes in one proof)", cli("report", str(self.game))[1])
+
+    def test_a_newer_price_list_says_if_a_step_is_cured(self):
+        ledger.tried(self.name, "fog", "cache", self.lab_try("faster", 0.02))
+        self.assertFalse(ledger.closed(ledger.read(self.name), "fog")[0])
+        self.price("gpu", ["shadows=4", "fog=0.6"])
+        self.assertTrue(ledger.closed(ledger.read(self.name), "fog")[0])
+
+    def test_a_part_left_out_says_nothing_about_the_step(self):
+        ledger.tried(self.name, "fog", "", self.lab_try("nothing", 0.0, True, flipped=["p no_far_fog 0 1"]))
+        self.assertIn("only parts of it", ledger.closed(ledger.read(self.name), "fog")[1])
+        ledger.tried(self.name, "fog", "", self.lab_try("nothing", 0.0, True, flipped=["s fog"]))
+        self.assertTrue(ledger.closed(ledger.read(self.name), "fog")[0])
+
+    def test_the_two_sides_are_never_put_in_one_order(self):
+        for f in (60, 61, 62):
+            bench.save(self.name, "later", {"avg_fps": f, "low1_fps": f, "low01_fps": f, "hitches_per_min": 0, "limit": "unknown", "spots": [], "cap": None}, "s")
+        self.price("cpu", ["a=9", "b=8", "c=7", "d=6"])  # all threads together: sums that no frame ever waits for
+        self.assertEqual([x["step"] for x in ledger.dear(ledger.read(self.name))], ["shadows", "a", "fog", "b", "c"])
+        b = ledger.read(self.name)
+        b["prices"]["gpu"]["busy"] = 0.97
+        self.assertEqual([x["step"] for x in ledger.dear(b)], ["shadows", "fog"])
+
+    def test_work_spread_over_threads_costs_what_one_thread_needs(self):
+        p = {"costs": [["g.exe!wide", 1.6], ["g.exe!narrow", 0.5]], "threads": [{"self": [["g.exe!wide", 0.2], ["g.exe!narrow", 0.5]]}] + [{"self": [["g.exe!wide", 0.2]]}] * 7}
+        ledger.price_cpu(self.name, p, "x", 100)
+        self.assertEqual([(s["step"], s["ms"], s["wall"]) for s in ledger.read(self.name)["prices"]["cpu"]["steps"]], [("g.exe!wide", 16.0, 2.0), ("g.exe!narrow", 5.0, 5.0)])
+
+    def test_the_one_broken_thing_must_be_looked_for(self):
+        b = ledger.read(self.name)
+        del b["hunt"]
+        ledger.write(b)
+        self.assertIn("fps hunt", " ".join(self.check()["open"]))
+        fake_exe(self.game / "PhysXLoader.dll")
+        path = bench.runs_dir(self.name) / "profile-city.json"
+        one = {"id": 1, "name": "main", "cpu": 0.97, "waiting": 0.0, "self": [["PhysXCore.dll+0x10", 0.6], ["ntdll.dll!RtlEnterCriticalSection", 0.1]], "total": [["Some.exe!simulate", 0.7]], "waits": [], "stuck": []}
+        path.write_text(json.dumps({"exe": "Some.exe", "threads": [one, {**one, "id": 2, "cpu": 0.1, "self": []}], "costs": [], "tree": []}))
+        code, out, err = cli("hunt", str(self.game))
+        self.assertEqual(code, 0, err)
+        strong = {x["id"] for x in ledger.read(self.name)["hunt"]["leads"] if x["strong"]}
+        self.assertEqual(strong, {"one thread does it all", "physxcore.dll", "locks and memory", "physxloader.dll"})
+        self.assertIn("hunt: physxloader.dll", " ".join(self.check()["open"]))
+        with self.assertRaisesRegex(Fail, "real sentence"):
+            ledger.tried(self.name, "hunt: physxloader", "", "none:nothing there")
+        ledger.tried(self.name, "hunt: physxloader", "", "none:effects are off in this game's settings, and the dll is never loaded in the profile")
+        self.assertNotIn("hunt: physxloader.dll", " ".join(self.check()["open"]))
+        ledger.stop(self.name, "stop")
+        self.assertIn("dropped after a look", cli("report", str(self.game))[1])
+
+    def test_a_winner_that_never_ran_is_no_result(self):
+        runs(self.name, "x-off", [60, 61, 62], installed=["lab"])
+        runs(self.name, "x-on", [170, 171, 172], installed=["lab", "p x 0 1 (build a)"])
+        ledger.tried(self.name, "fog", "replace", "bench:x-off:x-on")
+        self.assertIn("not in the user's game yet", " ".join(self.check()["open"]))
+        dll, base = self.tmp / "winmm.dll", self.game
+        dll.write_bytes(b"MZ")
+        scanned = {**self.scan(), "anticheat": []}
+        changes.apply(scanned, "x-fix", [str(dll)], [], leaves=["x-fix.log"])
+        self.assertIn("has not run with it once", " ".join(self.check()["open"]))
+        (base / "x-fix.log").write_text("x: NOT active, the code is not what was expected")
+        self.assertIn("NOT active", " ".join(self.check()["open"]))
+        (base / "x-fix.log").write_text("x: active")
+        self.assertTrue(self.check()["ok"], self.check())
+
+    def test_the_first_idea_must_not_wait(self):
+        b = ledger.read(self.name)
+        b["goal"]["since"] -= 1000
+        ledger.write(b)
+        self.assertIn("FIRST IDEA OVERDUE", cli("games")[2])
+        ledger.tried(self.name, "fog", "reuse", self.lab_try("nothing", 0.0))
+        self.assertIsNone(ledger.due())
+
+    def queue(self):
+        lab.keep(self.name, {"game": self.name, "exe": "Some.exe", "bits": 64, "timer": True, "tries": [], "change": None, "set": {}}) if not self.lab_try("nothing", 0.0) else None
+        s = json.loads((lab.folder(self.name) / "state.json").read_text())
+        lab.keep(self.name, {**s, "exe": "Some.exe", "bits": 64, "timer": True, "set": {}, "tries": []})
+        (lab.folder(self.name) / "patch.c").write_text('on("a"); on("b"); on("c");')
+
+    def test_the_queue_tests_the_most_promising_first_and_survives_a_crash(self):
+        self.queue()
+        g = str(self.game)
+        for args in (["small", "--worth", "2", "--flip", "a"], ["may crash", "--worth", "50", "--flip", "b", "--risky"], ["big", "--worth", "30", "--step", "fog", "--cure", "replace", "--flip", "c", "--by", "helper 2"], ["only words", "--worth", "90"]):
+            self.assertEqual(cli("lab", "add", g, *args)[0], 0)
+        self.assertEqual([q["what"] for q in lab.waiting(self.name)], ["big", "small", "only words", "may crash"])
+        self.assertIn("ideas wait in the queue", " ".join(self.check()["open"]))
+        ran, alive = [], [True]
+
+        def attempt(game, what, seconds, step, cure, free, tell, focus, **wish):
+            ran.append(what)
+            if what == "may crash":
+                alive[0] = False
+                raise Fail("STOPPED EARLY. Some.exe is not running any more.")
+            s = lab.state(game)
+            r = {"id": len(s["tries"]) + 1, "what": what, "step": step, "cure": cure, "free": free, "verdict": "nothing", "gain": 0.0, "flipped": [], "notes": []}
+            lab.keep(game, {**s, "tries": [*s["tries"], r]})
+            return r
+        with mock.patch.object(lab, "attempt", attempt), mock.patch.object(win, "pids", side_effect=lambda exe: {1} if alive[0] else set()):
+            out = cli("lab", "run", g)[1]
+            self.assertEqual(ran, ["big", "small", "may crash"])
+            self.assertIn("THE GAME CLOSED", out)
+            self.assertIn("In the books for: fog", out)
+            alive[0] = True
+            cli("lab", "run", g)  # once more, and it is out
+        q = {x["what"]: x for x in lab.state(self.name)["queue"]}
+        self.assertEqual((q["may crash"]["state"], q["big"]["state"], q["only words"]["state"]), ("crashes the game", "done", "waiting"))
+        self.assertEqual(cli("lab", "drop", g, str(q["only words"]["id"]), "--why", "no")[0], 1)
+        self.assertEqual(cli("lab", "drop", g, str(q["only words"]["id"]), "--why", "the game has no such effect at all")[0], 0)
+        self.assertEqual(lab.waiting(self.name), [])
+
+    def test_no_cure_for_a_step_that_is_worth_nothing(self):
+        self.queue()
+        lab.add(self.name, "fog cheaper", "fog", "reuse", worth=20, flips=["a"])
+        s = lab.state(self.name)
+        lab.keep(self.name, {**s, "tries": [{"id": 1, "step": "fog", "free": True, "verdict": "nothing", "gain": 0.0, "flipped": ["s fog"]}]})
+        with mock.patch.object(lab, "attempt", side_effect=AssertionError("not to be run")):
+            self.assertIn("skipped", cli("lab", "run", str(self.game))[1])
+        with self.assertRaisesRegex(Fail, "Try 1 was exactly this"):
+            lab.add(self.name, "fog free again", "fog", free=True, skip=["fog"])
+
+    def test_asking_what_is_held_does_not_let_go_of_it(self):
+        self.queue()
+        lab.keep(self.name, {**lab.state(self.name), "set": {"a": "1"}, "hold": {"0x10": "f 0.001"}})
+        self.assertIn("a=1, 0x10 at 0.001", cli("lab", "set", str(self.game))[1])
+        self.assertEqual(lab.holds(lab.state(self.name)), ["m 0x10 f 0.001"])
+
     def test_with_anticheat_the_work_is_around_the_game(self):
         ledger.set_goal(self.name, "10x", None, 120, True)
         r = ledger.quit_check(self.name, False, ledger.CAREFUL)
@@ -727,6 +907,48 @@ class Books(Base):
         for x in ledger.CAREFUL:
             ledger.tried(self.name, x, "", "none:looked, and all of it is as it should be")
         self.assertTrue(ledger.quit_check(self.name, False, ledger.CAREFUL)["ok"])
+
+
+class WholeFunction(unittest.TestCase):
+    def test_a_function_in_chained_pieces_is_shown_whole(self):
+        from tenx.profile import Module
+        m = Module("a.exe", 0, 0x1000, lambda *_: b"")
+        m.bits, m._funcs = 64, [(0x100, 0x148, 1), (0x148, 0x300, 2), (0x300, 0x320, 3), (0x340, 0x360, 1)]
+        m._unwind = {1: (0, 0, 0, [], (), None), 2: (0, 0, 0, [], (), (0x100, 0x148, 1)), 3: (0, 0, 0, [], (), (0x148, 0x300, 2))}
+        self.assertEqual(m.whole(0x100), (0x100, 0x320))
+        self.assertEqual(m.whole(0x340), (0x340, 0x360))
+
+
+class HiddenSettings(Base):
+    def test_names_in_the_exe_are_found_with_their_table(self):
+        text = b"\0" * 8 + b"r_shadow_dist\0plain\0" + "r.FogDensity".encode("utf-16-le") + b"\0\0"
+        table = (0x140000000 + 0x1008).to_bytes(8, "little") + b"\0" * 24
+        parts = {0x1000: text.ljust(64, b"\0"), 0x2000: table}
+        m = mock.Mock(bits=64)
+        with mock.patch.object(live, "sections", return_value=[(".rdata", 0x1000, 64, 0x40000000), (".data", 0x2000, 32, 0xC0000000)]), \
+                mock.patch.object(live, "_bytes", side_effect=lambda _, a, n: parts[a]), mock.patch.object(live, "linked", return_value=0x140000000):
+            self.assertEqual(live.settings(m), [{"name": "r_shadow_dist", "table": 0x2000}, {"name": "r.FogDensity", "table": None}])
+            self.assertEqual([x["name"] for x in live.settings(m, "r.")], ["r.FogDensity"])
+
+
+class Stops(unittest.TestCase):
+    """The whole computer stops: a hitch that is not the game's."""
+
+    def test_a_stop_is_what_every_clock_misses(self):
+        one, two = [(1.0, 1.006), (3.0, 3.02), (6.2, 6.21)], [(1.001, 1.007), (4.0, 4.03), (6.2, 6.211)]
+        self.assertEqual([round(a, 3) for a, _ in sensors.together([one, two])], [1.001, 6.2])
+
+    def test_the_program_at_work_is_named(self):
+        events, rows, poll, game = [5.0, 10.0, 15.0], [], 0, 0
+        for i in range(2000):
+            t = i / 100
+            game += 1000
+            poll += 5000 if any(abs(t - e) < 0.02 for e in events) else 1
+            rows.append((t, {(7, "SysInfoCap.exe"): poll, (8, "game.exe"): game, (0, "idle"): poll}))
+        self.assertEqual([p["program"] for p in sensors.at_work(rows, events)], ["SysInfoCap.exe"])
+        said = sensors.describe_stops({"seconds": 20, "stops": [{"at": 5, "ms": 11}], "events": 3, "every": 5.0, "programs": sensors.at_work(rows, events)})
+        self.assertIn("every 5 s", said)
+        self.assertIn("SysInfoCap.exe", said)
 
 
 class Lab(Base):
@@ -780,6 +1002,39 @@ class Lab(Base):
     def test_the_real_size_is_read_from_the_graphics_steps(self):
         steps = [{"step": "draw into 4096x4096, depth only", "ms": [3.0]}, {"step": "draw into 1485x835, 5 targets", "ms": [2.0]}, {"step": "draw into 2560x1440, 1 target", "ms": [1.0]}]
         self.assertEqual(gpu.drawn_at({"steps": steps}), "1485x835")
+
+    def test_one_frame_in_order_shows_who_waits_for_whom(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "gpu-steps.txt"
+            f.write_text("K 0 0 draw|a|100x50 targets4 fmt28 depth40\nK 1 1 compute|trace|\nK 2 0 compute|resolve|\n"
+                         "Q 7 0 1000.0 2000.0 0 5 90\nQ 7 1 3000.0 1500.0 1 1 0\nQ 7 0 4510.0 500.0 2 1 0\nQ 7 0 half", "utf-8")
+            r = gpu.frame(str(f))
+        self.assertEqual([(x["queue"], x["at"], x["ms"], x["step"]) for x in r["steps"]],
+                         [("graphics", 0.0, 2.0, "draw into 100x50, 4 targets"), ("graphics", 2.0, 1.51, ""),
+                          ("compute", 2.0, 1.5, "compute trace"), ("graphics", 3.51, 0.5, "compute resolve")])
+        self.assertEqual(next(x["waited_for"] for x in r["steps"] if not x["step"]), "compute trace")
+        self.assertIn("stood still for 1.51 ms", gpu.describe_frame(r))
+
+    def test_a_step_of_a_side_without_frames_is_left_out(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "gpu-steps.txt"
+            f.write_text("K 0 0 draw|a|100x50 targets4 fmt28 depth40\nX 5\nS 1.0 10 20000 0 0 0 1 100000\nT 0 300 1 1 0 0\nT 0 20000 10 10 0 1\n", "utf-8")
+            r = gpu.read(str(f), trial=5)
+        self.assertEqual([x["side"] for x in r["sides"]], ["B"])
+        self.assertEqual(r["steps"][0]["ms"], [2.0])
+
+    def test_a_step_is_left_out_by_its_name_in_the_price_list(self):
+        for said, meant in (("draw into 1472x832, 4 targets", "1472x832,4targets"), ("4096x4096, depth only", "4096x4096,depthonly"), ("compute fog_cs", "fog_cs")):
+            self.assertEqual(lab.wishes(Path("x"), skip=[said])[0], [f"s {meant}"])
+
+    def test_the_parts_of_a_shadow_map_are_one_step(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "gpu-steps.txt"
+            f.write_text("K 0 0 draw|a|4096x4096 targets0 fmt0 depth40 at 0,0 1408x1500\nK 1 0 draw|a|4096x4096 targets0 fmt0 depth40 at 0,2098 1408x1500\n"
+                         "K 2 0 draw|a|4096x4096 targets0 fmt0 depth40 at 0,2101 1408x1500\nS 1.0 10 20000 0 0 0 0 100000\nT 0 10000 10 10 0 0\nT 1 6000 6 6 0 0\n"
+                         "T 2 4000 4 4 0 0\n", "utf-8")
+            r = gpu.read(str(f))
+        self.assertEqual([(x["step"], x["ms"]) for x in r["steps"]], [("draw into 4096x4096, depth only", [2.0])])
 
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
     def test_everything_compiles_without_warnings(self):
@@ -937,6 +1192,15 @@ class Notes(Base):
         self.assertIn("/new/main?filename=skills%2Foptimize-game%2Fknowledge%2Fgames%2Fsome-game.md", kb.share_url(note))
         found = kb.candidates(set(self.scan()["facts"]), False)
         self.assertEqual([(n["id"], n["origin"]) for n in found["games"]], [("some-game", "yours")])
+
+    def test_own_note_does_not_hide_a_bundled_one(self):
+        there = next((ROOT / "skills/optimize-game/knowledge/games").glob("*.md"))
+        own = Path(os.environ["TENXFPS_HOME"]) / "knowledge/games" / there.name
+        own.parent.mkdir(parents=True, exist_ok=True)
+        own.write_text(re.sub(r"(?s)(\A---.*?\n---\n).*", r"\1my own words\n", there.read_text("utf-8")), "utf-8")
+        _, out, _ = cli("kb", "show", there.stem)
+        self.assertIn("my own words", out)
+        self.assertIn(kb.parse(there)["body"][-60:], out)
 
     def test_private_things_are_caught(self):
         p = self.tmp / "x.md"

@@ -40,17 +40,19 @@ def show(folder: Path, h: str) -> str:
     return _run([_tool("dxc"), "-dumpbin", str(p)] if new else [_tool("fxc"), "/nologo", "/dumpbin", str(p)])
 
 
-def build(source: Path, h: str, target: str, replace: Path, entry: str = "main") -> Path:
+def build(source: Path, h: str, target: str, replace: Path, entry: str = "main", half: bool = False, defines=()) -> Path:
     """HLSL -> <hash>.cso in the `replace` folder, where the lab and the timer look for it."""
     if not source.is_file():
         raise Fail(f"Not a file: {source}")
     replace.mkdir(parents=True, exist_ok=True)
     out = replace / f"{h}.cso"
     out.unlink(missing_ok=True)  # a failed build leaves nothing old behind
+    if half and tuple(map(int, target.split("_")[1:3])) < (6, 2):
+        raise Fail("Real 16-bit numbers need shader model 6.2 or newer: --target cs_6_2.")
     if target.split("_")[1] >= "6":
-        _run([_tool("dxc"), "-nologo", "-T", target, "-E", entry, "-O3", "-Fo", str(out), str(source)])
+        _run([_tool("dxc"), "-nologo", "-T", target, "-E", entry, "-O3", *(["-enable-16bit-types"] if half else []), *(f"-D{d}" for d in defines), "-Fo", str(out), str(source)])
     else:
-        _run([_tool("fxc"), "/nologo", "/T", target, "/E", entry, "/O3", "/Fo", str(out), str(source)])
+        _run([_tool("fxc"), "/nologo", "/T", target, "/E", entry, "/O3", *(f"/D{d}" for d in defines), "/Fo", str(out), str(source)])
     if not out.is_file():
         raise Fail("The compiler wrote nothing.")
     return out

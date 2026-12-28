@@ -9,21 +9,27 @@ license: MIT
 The user says "optimize Borderlands 2". You turn that into a goal nobody sane would set, then chase it with numbers
 nobody can argue with. **Delusional goal, honest scoreboard.**
 
+**Be bold.** The 10x cases were never twenty careful trims. Somebody found the ONE thing that was broken and replaced it: UnhobbleX took Metro: Last Light from 16 to
+245 fps in a PhysX scene (its developer's test) because one library did all its work on one core. Look for that first and last. Throwing out a library, a pass or a whole
+system and writing your own is a normal move here, not a last resort.
+
 **The job is to make the game's code waste less, not to pick lower settings.** Anyone can turn shadows down. Lower settings are a
 trade the user can make, offered last and reported apart; they are never the win.
 
 The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below, `fps` means
 `python "<this skill's folder>/scripts/fps.py"`. Every command has `--help` and `--json`.
 
-## Three things you will get wrong without noticing
+## Four things you will get wrong without noticing
 
 1. **You will want to stop too early.** "It is GPU-bound", "the engine is already good" and "8% is a solid result" all feel like findings.
    They are the point where the work starts. **You do not decide when it is over: `fps quit-check "<game>"` does.** It passes when the
-   target is reached, when each of the five most expensive steps was cured or measurably cannot be, or when the user says stop.
+   goal is reached, when each of the five most expensive steps was cured or measurably cannot be and the one broken thing was looked for, or when the user says stop.
    No final report, no "want me to continue?", no lower settings before that. Between two ideas you do not ask, you go on.
-2. **You will be slow.** Every start of the game costs minutes and answers one question. In the lab one start answers dozens.
-   If you have started the game three times without the lab, you are doing it wrong.
-3. **You will go quiet.** The user sees their game open and close and does not know why. Send `fps status` at least every 10 minutes.
+2. **You will be timid.** You will leave out hidden grass for 1% and call the step cured. Trims are what is left when boldness failed. Each of the three dearest steps
+   gets a real replacement tried (`--cure replace` or `parallel`), and `fps hunt` must be answered. A failed replacement is a good day's work. An untried one is not.
+3. **You will be slow.** Every start of the game costs minutes and answers one question. In the lab one start answers dozens. **The first idea runs in the game
+   within 15 minutes of the goal**, however crude. If you have started the game three times without the lab, you are doing it wrong.
+4. **You will go quiet.** The user sees their game open and close and does not know why. Send `fps status` at least every 10 minutes.
    When they write, **answer first**, then go on. Never start the game over an unanswered message.
 
 ## The loop
@@ -34,15 +40,19 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
    that on purpose? Multiplayer and no anti-cheat found: do you play it online?
 3. **Set the goal.** `fps goal "<game>" --complaint "<their words>"` writes the brief. Work from it, do not soften it. Without a goal, nothing
    can be measured or changed. Why it is worded that way: `references/delusional-goals.md`.
-4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once, and record the baseline (*Measuring*).
+4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once **in a borderless window**, save the place (`fps lab spot`), and record the baseline (*Measuring*).
 5. **Known fixes, they are cheap.** Machine, notes, mods. One at a time, each measured. What needs a restart: as few as possible.
-6. **Price everything.** `fps price`: what every step of a frame costs, on the processor and on the graphics card.
-7. **Down the list, from the top.** For each step: what if it were free? Worth it: cure it. No gain: another kind of cure. (*The lab*)
-8. **Prove** each winner with `fps lab prove`, put it in the books with `fps tried`, and price again: the order has changed.
-9. `fps quit-check`. Not passed? Back to 7. Out of ideas on a step? Read its shader or its code, look how other engines do that
+6. **Hunt.** `fps profile` over the bad spot, then `fps hunt`: one thread that does everything, an old library, a lock, a wait. Somebody may have replaced it already
+   (`fps mods`, `fps radar --discover`, search for the library's name). Nobody did? Then you do.
+7. **Price everything.** `fps price`: what every step of a frame costs, on the processor and on the graphics card.
+8. **Down the list, from the top.** For each step: what if it were free? Worth it: how would it look if you wrote it new today? Try that, and the trims. Every idea, yours and
+   your helpers', goes into the queue: `fps lab add`, then `fps lab run`. (*The lab*)
+9. **Prove** each winner with `fps lab prove`, put it in the books with `fps tried`. Then price and hunt again, and start new helpers with the new list: the order has changed.
+10. `fps quit-check`. Not passed? Back to 6. Out of ideas on a step? Read its shader or its code, look how other engines do that
    very step, search for "<engine> <pass name> optimization", `fps radar --discover`. Then try the kind of cure you find least likely.
-10. **Keep the smallest set.** Drop changes one by one, keep what holds the win. `fps lab keep`, `fps lab off`, `fps apply`, one last look.
-11. **Then the trades** (*Trades*), then `fps compact` (disk space, estimate first), then `fps report` and the note (*Remembering*).
+11. **Give it to the user.** Drop changes one by one, keep the smallest set that holds the win. `fps lab keep`, `fps lab off`, `fps apply`, start the game once with it, read its log.
+   A winner that was built but never ran is not a result, and `fps report` refuses it.
+12. **Then the trades** (*Trades*), then `fps compact` (disk space, estimate first), then `fps report` and the note (*Remembering*).
 
 Steps 1 to 3 only read: do them without asking. Before the first change to the game's files, say in one or two sentences what you
 will install and that it can be undone.
@@ -55,8 +65,11 @@ Not with anti-cheat, ever. For everything else this is how you work. Full guide:
 fps lab new "<game>"                       # tests itself on pretend games first, then goes in; undo: fps lab off
 fps launch "<game>" --told "..."           # once. The user goes to the bad spot and stands still. It stays open.
 fps price "<game>" --gpu                   # every graphics step in ms (64-bit Direct3D 12)
+fps lab spot "<game>" "<which save, where to go, where to look>"                          # the way back after a crash
 fps lab try "<game>" "shadows for free" --skip 4096x4096 --step "4096x4096"              # what is it worth at most?
 fps lab try "<game>" "shadows in turns" --flip turns --cure reuse --step "4096x4096"     # your code, in patch.c
+fps lab add "<game>" "own shadow filter" --flip mine --cure replace --step "4096x4096"   # or into the queue; --worth, --by, --risky
+fps lab run "<game>"                                                                     # tests the queue, most promising first
 fps lab look "<game>" --flip turns                                                       # same picture?
 fps lab prove "<game>" --name turns --flip turns --scene "<the spot>" --same-picture     # 3 runs a side, same start
 fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns-on
@@ -65,14 +78,20 @@ fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns
 - **Edit `patch.c`, run `lab try`, read the verdict.** It builds, swaps the new code into the running game, flips it on and off every few
   dozen frames, and stops as soon as the answer is clear. Expect 5 to 20 seconds. No restart.
 - **Ask "what if it were free?" before you write a cure.** `--skip` leaves graphics steps out, `--code 0x1234=C3` makes a function return at
-  once, `--mem 0x1234:f=1,0.5` changes a value, `--free --flip key` is your own way. No gain when it is free? Then no cure can help: next step.
+  once, `--mem 0x1234:f=1,0.5` changes a value, `--free --flip key` is your own way. No gain when all of it is free? Next step.
   The picture may break during this. Say so before.
+- **That test never says a game cannot get faster.** It limits the one part you left out. It is blind to a broken library, a lock, a lonely thread. The same goes for
+  `fps lab ceiling`, which leaves out the 8 dearest graphics steps together: a low number there means *hunt on the other side*, not *stop*.
+- **A gain is not a cure.** 2% off a step that costs a quarter of the frame leaves the step open. A proof of four changes together belongs to the four together.
+- **The game crashed?** One idea is lost, not the list. `fps crash`, start again, go to the saved spot, `fps lab run`. What crashed goes to the end; the second time it is out.
+- **Hold the world still** if it moves the numbers: `fps lab set "<game>" 0x...:f=0.001` holds the game's clock during every test. `--reset` lets go of everything.
 - **Two levels of proof.** `lab try` is for exploring: quick, and good enough to drop an idea or go on with it. Only `lab prove` or
   `bench compare` counts as a win and goes into a note or to the user as a number.
 - **One verdict is not the end of a step.** "No difference" ends that cure, not the step. A different *kind* of cure is the next try.
 - `NEVER RUN`, `NOT TESTED`, `TOO NOISY` say nothing about the idea. Fix the test. `STOPPED EARLY` names the reason: the user clicked away,
   the game asks something, it crashed (`fps crash "<game>"` says where, and if it was your patch).
-- Need an address or a value? `fps live --text "r_shadow"` finds a setting's name, its code and its values; `--find 1.5` then `--again` finds a value
+- Need an address or a value? `fps live --settings r_` lists the hidden settings in the exe, `--names "*shadow*"` the developers' own names if the game shipped its `.pdb`,
+  `--text "r_shadow"` finds a setting's name, its code and its values; `--find 1.5` then `--again` finds a value
   by changing it in the menu; `fps code 0x1234 --callers` shows a function and the ready line to replace it. A shader:
   `fps shader show`, then your version with `fps shader build`, then `lab try --shader <hash>`.
 - **Do not write a script for something a command does.** Doing it a second time by hand is a sign there is one: `fps --help`.
@@ -86,13 +105,17 @@ fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns
 | `skip-hidden` | leave out what is off screen, covered, tiny or far |
 | `cache` | work it out once, until its input changes |
 | `rewrite` | a cheaper function or shader with the same result |
-| `replace` | another method or library for the whole step: newer upscaler, faster denoiser, own allocator, DXVK |
+| **`replace`** | throw the whole step out; another method or library does its job: your own pass, a newer upscaler, own allocator, DXVK |
+| **`parallel`** | split over all cores what one thread does now: physics, animation, visibility, streaming |
 | `move` | to another thread, to the async compute queue, or to loading time |
 | `batch` | many small jobs as one |
 | `no-wait` | take out the lock, the `Sleep`, the wait for the other side |
 
-Rewriting a whole system, replacing a renderer's pass or moving the game to a rebuilt engine is allowed. Being big is no reason against an
-idea. Being unmeasured is.
+Rewriting a whole system, replacing a renderer's pass or moving the game to a rebuilt engine is not only allowed, it is asked for: the three dearest steps stay open
+until one of the two bold kinds was tried on them. Being big is no reason against an idea. Being unmeasured is.
+
+**Helpers** (if your user allows subagents): give each one question and the price list, and ask for bold answers: "replace this step altogether", "why is this on one thread?".
+Only you drive the game; their ideas go into the queue the moment they arrive. A new round after every proven win. More: `references/delusional-goals.md`.
 
 ## Where to look
 
@@ -100,6 +123,8 @@ idea. Being unmeasured is.
 - **Same-spot hitches** first: hitches that return at the same moment in every run are bugs with an address. `fps profile "<game>" --seconds 30`
   over that moment names the function that was `STUCK`, without admin rights or symbols. `--costs` prints what each function costs per frame,
   `--code "<function>"` its hot instructions. The thread that waits is not the guilty one: see what the others did.
+  Hitches at a steady beat, every few seconds, wherever you are? `fps watch --stops --seconds 40`: the whole computer may be stopping, and it
+  names the program at work. A window that reads fans or temperatures can do that.
 - **Ask of each line in the price list**: must this be done every frame, at this size, at this distance, on this thread, this way? Usual answers
   that are bugs: sorting what hardly changed, shadows of things that never move, full resolution for something blurred afterwards, asking
   Windows for a device that is not there.
@@ -112,8 +137,9 @@ idea. Being unmeasured is.
 
 ## Aim at the screen
 
-`fps scan` prints what the main screen can show and what the game is set to. The refresh rate is the target: 120 Hz means 8.3 ms per frame, and
-60 fps is halfway, not done. Turn the gap into milliseconds, and say which steps could give how many.
+**Two numbers, always both.** The goal is 10x. The screen's refresh rate is the milestone on the way: 120 Hz means 8.3 ms per frame, and 60 fps is halfway there. `fps status` prints
+both; never report only the small one. Milestone reached? Tell the user at once, they may say that is enough. If not, go on: the worst places and the heat need the headroom.
+`fps scan` prints what the main screen can show and what the game is set to. Turn the gap into milliseconds, and say which steps could give how many.
 
 - **Wrong resolution first.** Below the screen's own, or another shape (16:9 on a 16:10 laptop)? Tell the user, measure at the real one.
 - **Say the hidden number too.** DLSS, FSR and XeSS draw smaller than they say: Quality 67%, Balanced 58%, Performance 50% of each side. 2560x1440
@@ -129,6 +155,8 @@ idea. Being unmeasured is.
 - `launch`, `bench run` and the lab watch once a second for questions, crashes, sign-in pages and a game that is not in front. They stop at once
   and say why. **Do not wait for a timeout yourself, and do not repeat the start without fixing the reason.**
 - **Never kill the game.** `fps stop "<game>"` closes it politely. After a kill many games ask about safe mode, which can reset settings.
+- **Borderless window from the first start**, never exclusive fullscreen: the user can answer you without stopping the test, and pictures work.
+- **Say before the first start:** if the game ever asks about safe mode, the answer is no. Safe mode can reset the settings, and the question holds everything up until somebody sees it.
 - Something new goes through a small test program first (`lab new` does that by itself). The game is not the place to find out that your
   patch does not load.
 

@@ -5,7 +5,7 @@
 */swarm is amazing (kinda)* (links in the README). These are one developer's experiences, not a controlled study. This
 is what carries over to games.
 
-## Six moves
+## Seven moves
 
 1. **Name an absurd number.** An agent stops when the result looks reasonable, so move "reasonable". His examples:
    80% less data on load (got 85%), half the tests deleted, 50% faster resume (two models gave up at 8% and 30%, a third
@@ -20,8 +20,35 @@ is what carries over to games.
    wins. You do not need the invented friend: work *as if* the win exists, and after each one, as if the big one is still
    missing. What was impossible for you may be done already, so check the notes and `radar`.
    **A limit is never the answer.** "GPU-bound" says which half of the machine to open, not that the work is over.
-6. **Shrink the proof.** The version that reached the number is often a mess: 36,000 lines in one case, cut to about 300
+6. **Look for what is broken, not for what is expensive.** The next chapter.
+7. **Shrink the proof.** The version that reached the number is often a mess: 36,000 lines in one case, cut to about 300
    that held most of the win. Showing it is possible is the hard part. Then rebuild it small.
+
+## One broken thing beats twenty trimmed ones
+
+| | |
+|---|---|
+| Metro: Last Light, 16 -> 245 fps (its developer's test, a PhysX-heavy scene) | one library did on one core what many could do. UnhobbleX replaced it |
+| Total War: ATTILA, up to 6x (developer's number) | one lock in the memory manager, and every thread queued for it |
+| A real session with this skill: +15 to 17% (3 runs a side, in the lab) | four trims: shadows in turns, less grass, light probes every second frame |
+
+The first two were not found by making things cheaper. Somebody asked **why does it work like this at all?** and threw it out. The third session ran 94 tests in
+three hours. 16 of its 52 cures left out hidden things and 11 took out waits; 3 replaced anything, all of them the same kind of tree stand-in. The upscaler was worth 15%, and got no
+cure beyond a newer file whose effect on the frame rate nobody measured. It was fast, honest and timid.
+
+So the books now ask for three things a careful mind skips:
+
+- **`fps hunt`**: one thread at 100% while the others sleep, a library ten years older than the game, a lock everybody queues for, a device asked every frame that is not
+  there. Each strong lead is tested, or dropped with a reason that goes into the report. Then bring leads of your own.
+- **A replacement for each of the three dearest steps** (`--cure replace` or `parallel`). Not "fewer samples": another method, another library, all cores, your own version.
+  It may fail. It must have been tried.
+- **A gain is not a cure.** Taking 2% off a step that costs a quarter of the frame leaves the step open. `quit-check` compares what is left with what it cost.
+
+**A "what if it were free" test can never end the search.** It answers one question: what is the most that doing *this part* cheaper can give? Leave out every shadow in
+Metro: Last Light's PhysX scene and it would still crawl: the picture was never what held it up. A small ceiling on the graphics side means: look at the other side. `fps lab ceiling` says so itself.
+
+When all else is quiet, ask the questions that sound stupid: Why does this run at all? Why on this thread? Who else solved it, and in what year? What if I delete
+this DLL's job and do it myself in 200 lines? What would the game's own developers have thrown out with one more year?
 
 ## Who says it is over
 
@@ -32,9 +59,16 @@ like 11%. (One comparison inside one run, not a 3-run result.) The number was th
 So the question is asked by a command. `fps quit-check` reads the books, not your opinion:
 
 - Is there a price list for both sides, newer than the last win?
-- Was each of the five most expensive steps cured, shown to be worth nothing even for free, or did two *different kinds* of cure fail on it?
-- Was every lab win proven, or dropped?
+- Was each of the five most expensive steps cured (at least half of its cost gone), shown to be worth nothing even for free, or were two *different kinds* of cure measured
+  on it? For the dearest three, was one of them a replacement?
+- Was the one broken thing looked for, and every strong lead answered?
+- Does an idea still wait in the queue?
+- Was every lab win proven, or dropped? A proof of four changes at once belongs to the four together. Each step gets only what its own change gave alone.
+- Is the winner installed, and did the game run with it once?
 - Are the same-spot hitches gone? Was the built-in benchmark checked against the real game?
+
+A full screen (the refresh rate) is a milestone. Tell the user the moment you reach it, they may say that is enough. If they do not, the goal is still 10x: the worst places,
+heat and noise all live from headroom. Both numbers are in every status, so that nobody quietly swaps the big one for the small one.
 
 Until then, lower settings and generated frames stay locked, and there is no report. The user can end it at any time; their words go in the report.
 
@@ -50,6 +84,15 @@ The same session, in numbers: about 2.7 minutes per start of the game; 42 of 97 
 minutes lost to a "start in safe mode?" question nobody saw; 67 throwaway scripts. While five variants flipped inside one run gave the right order
 in all 18 windows of 5 seconds. That is why the lab, the watchdog and the commands exist.
 
+A later session, with the lab: one start instead of dozens, a verdict in 9 seconds. The time went elsewhere:
+
+| Lost | On | Now |
+|---|---|---|
+| 44 minutes | reading and building before the first idea ran | first idea within 15 minutes, `STATUS` says when it is overdue |
+| 25 minutes | one crash: back to the menu, the spot, the settings, the list | `fps lab spot` and `fps lab queue` are saved; `fps lab run` goes on |
+| 91 minutes | the helpers' best idea lay unread that long | every idea goes into the queue when it arrives, dearest first |
+| hours of writing | 36 scripts for things every game needs | `lab run`, `lab set 0x...`, `live --names`, `live --settings`, `gpu --frame` |
+
 ## The other half: do not fool yourself
 
 A delusional goal with a soft scoreboard gives you delusional results. So:
@@ -62,5 +105,12 @@ A delusional goal with a soft scoreboard gives you delusional results. So:
 ## If the user wants several attempts at once
 
 Only one agent can drive the game: two running benchmarks on one PC ruin each other's numbers. Parallel work suits the
-parts away from the game: reading separate sources, looking at disassembly, reviewing a patch. For a risky patch, a
+parts away from the game: reading separate sources, looking at disassembly, writing a replacement, reviewing a patch.
+
+**Helpers bring ideas, the queue keeps them.** Give each one *one* question and the price list, and tell it to be bold: "replace this step altogether", "why is this on one thread",
+"how do the three best engines do this". Each answer goes into the queue at once: `fps lab add "<game>" "<idea>" --step ... --cure ... --worth 12 --by "helper 2"`, with `--risky`
+if it may crash. Ideas without code go in too, so that they are not forgotten. `fps lab run` tests the most promising first and the risky ones last.
+**A new round after every proven win**, with the new price list. In the session above six helpers started in minute 7, and none after that: they never saw the list the wins had made.
+
+For a risky patch, a
 second model as **reviewer** is worth it. Ask it: is the win real, what breaks, is it worth its complexity?

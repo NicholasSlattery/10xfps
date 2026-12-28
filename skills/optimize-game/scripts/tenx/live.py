@@ -124,6 +124,51 @@ def search(p: Process, main: Module, value: float, kind: str, slug: str, again: 
     return hits
 
 
+def names(m: Module, pattern: str, running: bool) -> list[dict]:
+    """The developers' own names for functions and variables, from the .pdb they left in the folder. For a variable, its value now."""
+    if not m.symbols:
+        raise Fail("There is no .pdb next to the exe, so nobody knows the names. `--settings` lists the names of settings that are written in the exe itself.")
+    parts, out = sections(m), []
+    for at, size, name in m.symbols.find(m, pattern):
+        flags = next((f for _, a, n, f in parts if a <= at < a + n), 0)
+        if name.endswith("$initializer$"):
+            continue  # not the value, only the note to make it at the start
+        x = {"at": at, "size": size, "name": name, "kind": "function" if flags & 0x20000000 else "value" if flags & 0x80000000 else "constant"}
+        if running and x["kind"] == "value":
+            try:
+                raw = m.read(m.base + at, 4)
+                f = struct.unpack("<f", raw)[0]
+                x["i"], x["f"] = struct.unpack("<i", raw)[0], round(f, 5) if 1e-6 < abs(f) < 1e7 else None
+            except OSError:
+                pass
+        out.append(x)
+    return out
+
+
+SETTING = rb"[A-Za-z][A-Za-z0-9]{0,15}[_.][A-Za-z0-9_.]{2,50}"
+
+
+def settings(m: Module, start: str = "") -> list[dict]:
+    """Names that look like an engine's settings (r_shadow_dist, r.ShadowQuality) and stand in a table with their values. No menu shows most of them."""
+    word, base, parts, found = 8 if m.bits == 64 else 4, linked(m), [], {}
+    for _, a, size, flags in sections(m):
+        if not flags & 0x20000000:
+            parts.append((a, _bytes(m, a, size)))
+    for a, raw in parts:
+        for x in re.finditer(rb"(?<=\0)" + SETTING + rb"(?=\0)", raw):
+            found[base + a + x.start()] = x[0].decode()
+        for x in re.finditer(rb"(?<=\0)(?:[A-Za-z0-9_.]\0){4,60}(?=\0\0)", raw):
+            if x.start() % 2 == 0 and re.fullmatch(SETTING, t := x[0][::2]):
+                found[base + a + x.start()] = t.decode()
+    found = {k: v for k, v in found.items() if v.lower().startswith(start.lower())}
+    used: dict = {}
+    for a, raw in parts:
+        for i, ptr in enumerate(memoryview(raw[:len(raw) // word * word]).cast("Q" if word == 8 else "I")):
+            if ptr in found:
+                used.setdefault(found[ptr], a + i * word)
+    return [{"name": n, "table": used.get(n)} for n in sorted(set(found.values()), key=lambda n: (n not in used, n.lower()))]
+
+
 def linked(m: Module) -> int:
     """The base that pointers inside this module count from: where it is loaded, or, in the file, what it was linked for."""
     if m.base:

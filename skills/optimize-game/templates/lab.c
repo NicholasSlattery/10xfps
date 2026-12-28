@@ -94,7 +94,7 @@ static void put_back(void) {
 #else
     (void)effect;
 #endif
-    cur.id = 0; side_now = 0;
+    cur.id = 0; side_now = SIDES; /* belongs to no side until the next one has begun */
 }
 
 static volatile LONG frames_seen, chosen; static double frame_ms;
@@ -262,11 +262,11 @@ static void read_all(void) {
     }
     while (InterlockedCompareExchange(&owner, 1, 0)) Sleep(0);
     cur = next_one; block = in_block = counted = 0; sum = worst = 0; side_now = SIDES;
+#ifdef TENX_TIMER
+    mark = cur.id; /* 0 too: what runs after an experiment is the plain game again, and the price list reads only that */
+#endif
     if (cur.id) {
         show_side(cur.hold >= 0 ? cur.hold : 0);
-#ifdef TENX_TIMER
-        mark = cur.id;
-#endif
         note("C %d %s %d", cur.id, build, cur.sides);
     } else side_now = 0;
     InterlockedExchange(&owner, 0);

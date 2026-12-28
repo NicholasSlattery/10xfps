@@ -307,7 +307,8 @@ def undo(cid: str, force: bool = False) -> dict:
     for path, backup, before, after in steps:
         if backup and (not before or sha(_files(m) / backup) != before):
             raise Fail(f"The backup of {path} is missing or damaged. Nothing was touched. Let the game's launcher verify its files.")
-        if after is not False and sha(path) not in (after, before) and not force:
+        own_ini = not backup and before is None and path.suffix.lower() == ".ini"  # we brought it and the user or the lab edited it: a copy is kept below
+        if after is not False and sha(path) not in (after, before) and not force and not own_ini:
             newer = [x["id"] for x in history() if not x["undone"] and _order(x) > _order(m) and str(path) in _paths(x)]
             raise Fail(f"{path} changed again after this. " + (f"Undo {newer[-1]} first." if newer else
                        "A game update? Nothing was touched. Check it, then use --force."))

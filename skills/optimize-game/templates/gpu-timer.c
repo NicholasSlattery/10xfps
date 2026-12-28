@@ -159,7 +159,8 @@ static int left_out(List *s, int kind) {
     }
     if (p && p->skip) return 1;
     for (int i = 0; i < nskips; i++) {
-        int w, h, x, y, n = sscanf(skips[i], "%dx%d@%d,%d", &w, &h, &x, &y);
+        int w, h, x, y, n = sscanf(skips[i], "%dx%d@%d,%d", &w, &h, &x, &y), rt; const char *c = strchr(skips[i], ',');
+        if (n == 2 && c && (sscanf(c, ",%dtarget", &rt) == 1 || (!strcmp(c, ",depthonly") && !(rt = 0))) && s->nrt != rt) continue; /* as the price list writes it: "1472x832, 4 targets" */
         if (!strcmp(skips[i], KIND[kind])) return 1; /* "upscale", "rays" */
         if (kind == K_DRAW && ((n == 2 && s->w == w && s->h == h) || (n == 4 && s->w == w && s->h == h && s->vx == x && s->vy == y))) return 1;
     }

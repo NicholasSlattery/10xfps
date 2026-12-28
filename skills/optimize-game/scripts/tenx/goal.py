@@ -10,6 +10,7 @@ BRIEF = """\
 
 The target is deliberately absurd. Do not negotiate it down, and do not report that it is unrealistic before
 `fps quit-check {arg}` passes. Work as if a {times} win is hidden in this game and nobody has told you where.
+Say {times} in every status. The screen's refresh rate is a milestone on the way there, not a smaller goal to settle for.
 "GPU-bound", "CPU-bound" and "already well optimized" are not answers: name the step, its milliseconds, and what you tried on it.
 {proof}
 {permission}
@@ -34,7 +35,8 @@ this mistake is an agent that optimized cold launch when the user had complained
 2. One change at a time, then `{prove}`.
 3. It only counts when that says **better**. "Feels smoother" does not count, and neither do generated frames
    or a lower resolution the user did not agree to.
-4. `fps status {arg}` to the user at least every 10 minutes. Their messages are answered before the next start of the game.
+4. The first idea is tested inside the running game within 15 minutes. Reading more is not a reason to wait.
+5. `fps status {arg}` to the user at least every 10 minutes. Their messages are answered before the next start of the game.
 
 ## The ladder. Climb when a rung stops paying.
 1. **Machine.** {machine_rung}
@@ -65,12 +67,16 @@ and keep the smallest set that holds almost all of the win.
 
 BOLD = """\
 You have permission to be bold: wrap or replace the graphics API, swap libraries, profile the engine, write a
-native patch, rewrite a shader or a whole pass, or move the game to a rebuilt engine. Boiling the ocean is fine. A big change that is measured is
-better than a small one that is safe."""
+native patch, throw out a whole pass or system and write your own, or move the game to a rebuilt engine. Boiling the ocean is fine. A big change that is
+measured is better than a small one that is safe.
+**Look for the one broken thing before you trim twenty healthy ones.** UnhobbleX took Metro: Last Light from 16 to 245 fps in a PhysX scene (its developer's
+test). Nobody got there by making effects 5% cheaper: somebody asked why a physics library runs on ONE core, and replaced it. No price list shows that, and no
+"what if it were free" does. Ask it of every library, thread, lock and wait in this game."""
 UPPER = """\
 3. **Fix the code.** This is the job, and it happens in one start of the game (references/write-your-own-fix.md):
    `fps lab new {arg}`, then `fps price {arg}` for what every step costs, then from the top of that list `fps lab try`: first "what if it were
-   free?", then a cure, 5 to 20 seconds each. Hitches that return at the same moment are bugs with an address: `fps profile` names the function.
+   free?", then a cure, 5 to 20 seconds each. Before that and after every win: `fps hunt {arg}`, for the one thing that is broken rather than expensive.
+   Each of the three dearest steps gets at least one attempt to replace it whole (`--cure replace` or `parallel`), not only trims. Hitches that return at the same moment are bugs with an address: `fps profile` names the function.
    Agents have shipped this: Oblivion Remastered, Total War: ATTILA, legacy PhysX.
 4. **Swap the layer.** Graphics API translation, newer upscaler libraries, a replaced physics or audio library.
 5. **Leave the engine.** Source port, reimplementation, 64-bit rebuild (note `source-ports`)."""

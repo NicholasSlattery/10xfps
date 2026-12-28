@@ -18,13 +18,15 @@ def _file(name: str) -> Path:
     return p
 
 
-def _title(label: str, detail: bool) -> str:
+def _title(label: str, detail: bool, parts: bool = False) -> str:
+    """`parts`: also say which part of a shared picture is drawn. Not in the price list: the parts of a shadow map move with the camera, and
+    one step would fall into dozens of names."""
     kind, shader, size = (label.split("|") + ["", "", ""])[:3]
     if detail:
         return f"{kind} {shader}"
     if kind == "draw":  # many shaders draw into one target: the target is the step
         m = re.match(r"(\d+x\d+) targets(\d+) fmt\d+ depth(\d+)(?: at (\d+),(\d+) (\d+)x(\d+))?", size)
-        if m and m[6] and int(m[6]):
+        if parts and m and m[6] and int(m[6]):
             return f"draw into {m[1]}, part at {m[4]},{m[5]}" + (", depth only" if m[2] == "0" else "")
         if m:
             return f"draw into {m[1]}" + (", depth only" if m[2] == "0" else f", {m[2]} target" + "s" * (m[2] != "1"))
@@ -67,6 +69,8 @@ def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, on
         if only and only not in label:
             continue
         for s, x in by.items():
+            if s not in sides:
+                continue  # handed in between two experiments: no whole frame belongs to that side
             for i in range(3):
                 rows[QUEUE[queue], _title(label, detail)][s][i] += x[i] / sides[s][0]
     return {
@@ -76,6 +80,67 @@ def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, on
         "steps": sorted(({"queue": q, "step": n, "ms": [round(by[s][0] / 1000, 3) for s in order], "commands": [round(by[s][1]) for s in order],
                           "triangles": [round(by[s][2]) for s in order]} for (q, n), by in rows.items()), key=lambda r: -max(r["ms"])),
     }
+
+
+def frame(name: str, start: float = 0, end: float = 1e9) -> dict:
+    """One whole frame in order, both queues on one clock: what runs when, where a queue stands still, and what it then waited for.
+    The price list cannot show that: a step on the longer path costs its full time, one beside it may cost nothing."""
+    keys: dict[int, str] = {}
+    frames: dict[int, dict[int, list]] = {}
+    now, seen, cur = 0, 0.0, 0
+    for line in _file(name).read_text("utf-8", "replace").splitlines():
+        t = line.split(" ", 3) if line[:1] == "K" else line.split()
+        try:
+            if t[0] == "K":
+                keys[int(t[1])] = t[3]
+            elif t[0] == "X":
+                now = int(t[1])
+            elif t[0] == "S":
+                seen = float(t[1])
+            elif t[0] == "Q" and len(t) == 8 and not now and start <= seen < end:
+                cur = int(t[1])
+                frames.setdefault(cur, {0: [], 1: []})[int(t[2])].append((float(t[3]), float(t[4]), int(t[5]), int(t[6]), float(t[7])))
+        except (IndexError, ValueError):
+            continue
+    span = {f: max(x[0] + x[1] for q in by.values() for x in q) - min(x[0] for q in by.values() for x in q) for f, by in frames.items() if by[0]}
+    if not span:
+        raise Fail("The recording holds no whole frame yet. It writes one every five seconds while the game draws.")
+    pick = sorted(span, key=span.get)[len(span) // 2]  # an ordinary frame, not the best or the worst
+    begin = min(x[0] for q in frames[pick].values() for x in q)
+    out: list[dict] = []
+    for q, rows in frames[pick].items():
+        mine: list[dict] = []
+        for at, us, key, commands, triangles in sorted(rows):
+            step, at = _title(keys.get(key, "?"), False, True), (at - begin) / 1000
+            last = mine[-1] if mine else None
+            if last and at - last["at"] - last["ms"] > 0.04:
+                mine.append({"queue": QUEUE[q], "at": last["at"] + last["ms"], "ms": at - last["at"] - last["ms"], "step": "", "commands": 0, "triangles": 0})
+                last = None
+            if last and last["step"] == step:
+                last.update(ms=max(last["ms"], at + us / 1000 - last["at"]), commands=last["commands"] + commands, triangles=last["triangles"] + triangles)
+            else:
+                mine.append({"queue": QUEUE[q], "at": at, "ms": us / 1000, "step": step, "commands": commands, "triangles": triangles})
+        out += mine
+    for w in out:
+        if not w["step"]:  # the other queue's step that ended just before this one went on is what it waited for
+            stop = w["at"] + w["ms"]
+            ended = [x for x in out if x["queue"] != w["queue"] and x["step"] and w["at"] < x["at"] + x["ms"] <= stop + 0.02]
+            w["waited_for"] = max(ended, key=lambda x: x["at"] + x["ms"])["step"] if ended else ""
+    return {"frame": pick, "of": len(span), "ms": round(span[pick] / 1000, 2),
+            "steps": [{**x, "at": round(x["at"], 3), "ms": round(x["ms"], 3)} for x in sorted(out, key=lambda x: x["at"])]}
+
+
+def describe_frame(r: dict, least: float = 0.03) -> str:
+    out = [f"One ordinary frame of {r['of']} recorded, {r['ms']} ms from its first step to its last. Left the graphics queue, right the compute queue:"]
+    for x in r["steps"]:
+        if x["ms"] < least:
+            continue
+        what = x["step"][:80] if x["step"] else "---- stands still" + (f", until this was done: {x['waited_for'][:50]}" if x["waited_for"] else ": it had no work yet")
+        out.append(f"{x['at']:7.2f}  " + (" " * 44 if x["queue"] == "compute" else "") + f"{x['ms']:5.2f} ms  {what}")
+    idle = {q: sum(x["ms"] for x in r["steps"] if not x["step"] and x["queue"] == q) for q in QUEUE}
+    out.append(f"The graphics queue stood still for {idle['graphics']:.2f} ms, the compute queue for {idle['compute']:.2f} ms. A step counts in full only while "
+               "the other queue waits for it; beside longer work it is nearly free.")
+    return "\n".join(out)
 
 
 def drawn_at(r: dict) -> str:

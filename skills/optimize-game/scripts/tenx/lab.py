@@ -18,9 +18,10 @@ from . import Fail, bench, caps, changes, gpu, home, patch, win
 
 CURES = {"reuse": "keep last frame's result and refresh parts of it in turns", "half-rate": "every second frame, or half the resolution",
          "skip-hidden": "leave out what is off screen, covered, tiny or far", "cache": "work it out once, until its input changes",
-         "rewrite": "a cheaper function or shader with the same result", "replace": "another method or library for the whole step",
-         "move": "to another thread, to the async compute queue, or to loading time", "batch": "many small jobs as one",
+         "rewrite": "a cheaper function or shader with the same result", "replace": "throw the whole step out: another method or library does its job",
+         "parallel": "split what one thread does over all cores", "move": "to another thread, to the async compute queue, or to loading time", "batch": "many small jobs as one",
          "no-wait": "take out the lock, the sleep or the wait for the other side"}
+BOLD = ("replace", "parallel")  # not a trim: the step is done in another way. UnhobbleX is both
 EARLY, SURE, FLOOR = 5.0, 3.0, 0.005  # when to stop early, when to believe it, and what no flip can tell from nothing
 KEYS = r'(?:on|amount|detour|patch|setting)\("([^"+]+)"'
 
@@ -41,6 +42,15 @@ def keep(game: str, s: dict) -> None:
     tmp = folder(game) / "state.tmp"
     tmp.write_text(json.dumps(s, indent=1), "utf-8")
     os.replace(tmp, folder(game) / "state.json")
+
+
+def _saved(game: str) -> dict:
+    p = folder(game) / "state.json"
+    return json.loads(p.read_text("utf-8")) if p.is_file() else {}
+
+
+def tries(game: str) -> list[dict]:
+    return _saved(game).get("tries", [])
 
 
 def active(game: str) -> dict | None:
@@ -89,7 +99,8 @@ def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finishe
         mine.write_text(text, "utf-8")
         patch.write_ini(where / "patch.ini", ini)
     old = json.loads((where / "state.json").read_text("utf-8")) if (where / "state.json").is_file() else {}
-    s = {"game": game, "exe": Path(scan["exe"]).name, "bits": bits, "proxy": proxy, "timer": timer, "tries": old.get("tries", []), "set": {}, "change": None}
+    s = {"game": game, "exe": Path(scan["exe"]).name, "bits": bits, "proxy": proxy, "timer": timer, "tries": old.get("tries", []), "set": {}, "change": None,
+         **{k: old[k] for k in ("queue", "spot", "ceiling") if k in old}}
     push(where, 0, [], None, {})
     m = changes.apply(scan, "lab", [str(dll), str(where / "tenx-lab.ini")], [])
     s["change"] = m["id"]
@@ -176,7 +187,7 @@ def connect(s: dict, where: Path) -> None:
     """Is the game running, with this lab in it?"""
     running = win.pids(s["exe"])
     if not running:
-        raise Fail(f"{s['exe']} is not running. Start it with `fps launch`, let the user go to the bad spot and stand still there.")
+        raise Fail(f"{s['exe']} is not running. {comeback(s)}")
     rows = lines(where)
     if not rows or rows[0][0] != "I" or int(rows[0][1]) not in running:
         raise Fail("The game runs, but without the lab in it. Was it started before `fps lab new`? Then it has to be started again. If not: "
@@ -217,7 +228,9 @@ def wishes(where: Path, flips=(), mem=(), code=(), skip=(), shaders=()) -> tuple
         if not m or len(m[2]) % 2:
             raise Fail(f"{x!r}: write --code 0x1234=C3 (address, then the bytes for side B, 16 at most).")
         out.append(f"c {m[1]} - {m[2]}")
-    out += [f"s {x.replace(' ', '')}" for x in skip] + [f"r {x}" for x in shaders]
+    if len(skip) > 8:
+        raise Fail("At most 8 steps can be left out at once.")
+    out += ["s " + re.sub(r"^(draw into|compute) ", "", x).replace(" ", "") for x in skip] + [f"r {x}" for x in shaders]
     if not out:
         raise Fail("Nothing to flip: give --flip key, --mem, --code, --skip or --shader.")
     if sides > 6:
@@ -225,8 +238,13 @@ def wishes(where: Path, flips=(), mem=(), code=(), skip=(), shaders=()) -> tuple
     return out, sides, keys
 
 
-def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str = "", free: bool = False, tell=lambda s: None, focus: bool = True, **wish) -> dict:
-    """One idea, start to verdict."""
+def holds(s: dict) -> list[str]:
+    """Values in memory that stay the same on both sides: a frozen clock, a fixed time of day."""
+    return [f"m {at} {v}" for at, v in s.get("hold", {}).items()]
+
+
+def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str = "", free: bool = False, tell=lambda s: None, focus: bool = True, whole: bool = False, **wish) -> dict:
+    """One idea, start to verdict. `whole`: this key leaves out the entire step, not a part of it."""
     s, where = state(game), folder(game)
     connect(s, where)
     if (wish.get("skip") or wish.get("shaders")) and not s["timer"]:
@@ -234,6 +252,9 @@ def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str
     items, sides, keys = wishes(where, **wish)
     dll, b = build(where, s["bits"]) if keys or s["set"] else (None, "none")
     free = bool(free or wish.get("skip") or wish.get("code"))
+    still = holds(s)
+    if len(items) + len(still) > 16:
+        raise Fail("At most 16 things at once, held values included.")
     number = max([t["id"] for t in s["tries"]] + [s.get("last", 0)]) + 1
     keep(game, {**s, "last": number})
 
@@ -241,7 +262,7 @@ def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str
         push(where, 0, [], dll, s["set"])
     try:
         with win.Watchdog(s["exe"], focus) as dog:
-            push(where, number, items, dll, s["set"])
+            push(where, number, items + still, dll, s["set"])
 
             def taken(rows):
                 for x in rows:
@@ -278,7 +299,7 @@ def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str
         raise
     if not table or table[0]["rounds"] < 2:
         raise Fail(f"Only {len(got)} blocks in {took:.0f} s: too few frames. Is the game paused, or in a loading screen?")
-    out = {"id": number, "what": what, "step": step, "cure": cure, "free": free, "flipped": items, "build": b, "seconds": round(took, 1), "sides": table,
+    out = {"id": number, "what": what, "step": step, "cure": cure, "free": free, "whole": whole, "flipped": items, "build": b, "seconds": round(took, 1), "sides": table,
            "at": time.strftime("%Y-%m-%d %H:%M"), "notes": _notes(rows, number, b, keys, table)}
     best = max(table[1:], key=lambda r: r["gain"])
     out.update(verdict=best["verdict"], gain=best["gain"], best=best["side"])
@@ -303,6 +324,7 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
 
     def ready(rows):
         return next((x for x in rows if x[0] == "C" and x[1] == str(number)), None)
+    items = items + holds(s)
     push(where, number, items, dll, s["set"], hold=side)
     _wait(where, dog, ready, 15, "The lab in the game does not answer.")
     dog.sleep(2)
@@ -331,7 +353,7 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
 def held(s: dict, where: Path) -> list[str]:
     """What the lab adds to the list of installed things, for the books."""
     b = f" (build {build(where, s['bits'])[1]})" if s["set"] else ""
-    return ["lab"] + [f"{k}={v}{b}" for k, v in s["set"].items()]
+    return ["lab"] + [f"{k}={v}{b}" for k, v in s["set"].items()] + [f"{at} held at {v.split()[1]}" for at, v in s.get("hold", {}).items()]
 
 
 def run(game: str, seconds: float, delay: float, focus: bool) -> dict:
@@ -405,8 +427,8 @@ def describe(r: dict) -> str:
     if r["verdict"] == "never run":
         L.append("NOT TESTED.")
     elif r["free"]:
-        L.append("IF IT WERE FREE: " + (f"{r['gain']:+.1%}. That is the most any cure of this step can give." if r["verdict"] == "faster" else
-                                        "nothing. Do not optimize this step; take the next one." if r["verdict"] == "nothing" else f"{r['verdict']}. Try longer, or a calmer spot."))
+        L.append("IF IT WERE FREE: " + (f"{r['gain']:+.1%}. That is the most that doing THIS step cheaper can give. It says nothing about the rest of the game." if r["verdict"] == "faster" else
+                                        "nothing, as things are now. Take the next one." if r["verdict"] == "nothing" else f"{r['verdict']}. Try longer, or a calmer spot."))
     elif r["verdict"] in ("faster", "slower"):
         L.append(f"{r['verdict'].upper()} by {abs(r['gain']):.1%} on side {r['best']}. EXPLORED, not proven" + (
             ": check the picture with `fps lab look`, then prove it with `fps lab prove`, in this same start of the game." if r["verdict"] == "faster" else "."))
@@ -434,16 +456,131 @@ def status(game: str) -> dict:
     return out
 
 
-def set_values(game: str, pairs: list[str]) -> dict:
-    """Keep a key at a value while playing, to look at it. No pairs: back to the patch's own ini."""
+def set_values(game: str, pairs: list[str], reset: bool = False) -> dict:
+    """Keep a key at a value while playing, to look at it. 0x1234:f=0.001 holds a value in memory during every test, on both sides."""
     s, where = state(game), folder(game)
     if any("=" not in x for x in pairs):
         raise Fail("Write key=value.")
-    s["set"] = {**s["set"], **dict(x.split("=", 1) for x in pairs)} if pairs else {}
+    if reset:
+        s["set"], s["hold"] = {}, {}
+    for x in pairs:
+        if x.lower().startswith("0x") or "+0x" in x.lower():
+            m = re.fullmatch(r"((?:[\w.\-]+\+)?0x[0-9a-fA-F]+):([fidb])=(-?[\d.]+)", x)
+            if not m:
+                raise Fail(f"{x!r}: write 0x164f280:f=0.001")
+            s.setdefault("hold", {})[m[1]] = f"{m[2]} {m[3]}"
+        else:
+            s["set"].update([x.split("=", 1)])
+    if not pairs and not reset:  # only asked
+        return {"set": s["set"], "hold": s.get("hold", {}), "build": ""}
     keep(game, s)
     dll, b = build(where, s["bits"])
     push(where, 0, [], dll, s["set"])
-    return {"set": s["set"], "build": b}
+    return {"set": s["set"], "hold": s.get("hold", {}), "build": b}
+
+
+def calm(game: str) -> None:
+    """Before a start of the game: no half-finished experiment may be waiting in there. What is held stays."""
+    s, where = state(game), folder(game)
+    try:
+        dll = build(where, s["bits"])[0] if s["set"] else None
+    except Fail:
+        dll = None  # patch.c is half-written: start without it
+    push(where, 0, [], dll, s["set"])
+
+
+# --- the spot: how to get back to the same place after a crash -------------------------------------------------------
+
+def spot(game: str, text: str = "") -> dict:
+    """With text: this is where everything is measured. Without: what was it, and does it look the same now?"""
+    s, where = state(game), folder(game)
+    now = status(game)
+    if text:
+        s["spot"] = {"text": text, "fps": now["fps"], "at": time.strftime("%Y-%m-%d %H:%M")}
+    elif not s.get("spot"):
+        raise Fail("No spot saved yet: fps lab spot \"<game>\" \"<which save, where to go, where to stand and look>\"")
+    out = {**s["spot"], "now_fps": now["fps"], "running": now["running"], "pictures": []}
+    if now["running"]:
+        name = "spot" if text else "spot-now"
+        try:
+            win.shots(s["exe"], where, name)
+        except Fail as e:
+            out["no_picture"] = str(e)
+    out["pictures"] = [str(p) for x in ("spot", "spot-now") if (p := where / f"{x}-1.png").is_file()]
+    keep(game, s)
+    return out
+
+
+def comeback(s: dict) -> str:
+    """How to go on after the game closed or crashed."""
+    left = len([q for q in s.get("queue", []) if q["state"] == "waiting"])
+    L = "Start it with `fps launch`, " + (f"go back to the saved spot ({s['spot']['text']}), check it with `fps lab spot`." if s.get("spot") else "let the user go to the bad spot and stand still there. Then save it with `fps lab spot`.")
+    return L + (f" {left} ideas are still in the queue: `fps lab run` goes on where it stopped." if left else "")
+
+
+# --- the queue: no idea gets lost, the most promising goes first -----------------------------------------------------
+
+def waiting(game: str) -> list[dict]:
+    """Ideas nobody tested yet, in the order they will be tested: what may crash last, then by what it could give."""
+    s = _saved(game)
+    out = [q for q in s.get("queue", []) if q["state"] == "waiting"]
+    zero = {_plain(t["step"]) for t in s.get("tries", []) if t["free"] and t["verdict"] == "nothing" and t.get("step") and any(_plain(x[2:]) in _plain(t["step"]) for x in t["flipped"] if x.startswith("s "))}
+    for q in out:
+        q["worth_now"] = 0.0 if q["step"] and _plain(q["step"]) in zero else q["worth"]
+    return sorted(out, key=lambda q: (q["crashes"] > 0, q["risky"], not q["ready"], -q["worth_now"], not q["free"], q["id"]))
+
+
+def _plain(x: str) -> str:
+    return re.sub(r"^(draw into|compute) ", "", x).replace(" ", "").lower()
+
+
+def add(game: str, what: str, step: str = "", cure: str = "", free: bool = False, worth: float | None = None, price: float | None = None, by: str = "", risky: bool = False, seconds: float = 20, **wish) -> dict:
+    """`worth`: what the idea could give, in percent. `price`: the step's share of a frame, for ideas nobody put a number on."""
+    s = state(game)
+    q = s.setdefault("queue", [])
+    wish = {k: v for k, v in wish.items() if v}
+    if any(x["what"].lower() == what.lower() for x in q):
+        raise Fail("An idea with that name is in the queue already.")
+    if wish and not wish.get("flips"):  # keys may still have to be written; everything else must be right now
+        items = wishes(folder(game), **wish)[0]
+        if t := next((t for t in reversed(s["tries"]) if t["flipped"] == items and t["verdict"] in ("faster", "slower", "nothing")), None):
+            raise Fail(f"Try {t['id']} was exactly this: {t['verdict']} ({t['gain']:+.1%}).")
+    if worth is None:
+        worth = 3.0 if not price else 100 * (1 / (1 - min(0.9, price)) - 1) * (1 if free or cure in BOLD else 0.5)
+    q.append({"id": max([x["id"] for x in q], default=0) + 1, "what": what, "step": step, "cure": cure, "free": bool(free or wish.get("skip") or wish.get("code")), "worth": round(worth, 1), "by": by,
+              "risky": risky, "seconds": seconds, "wish": wish, "ready": bool(wish), "state": "waiting", "crashes": 0, "note": ""})
+    keep(game, s)
+    return q[-1]
+
+
+def mark(game: str, number: int, **new) -> dict:
+    s = state(game)
+    q = next((x for x in s.get("queue", []) if x["id"] == number), None)
+    if not q:
+        raise Fail(f"There is no idea {number} in the queue.")
+    q.update(new)
+    keep(game, s)
+    return q
+
+
+def recover(game: str) -> list[dict]:
+    """Ideas that were running when everything ended. The game is gone too: they crashed it, and go to the end. After the second time they are out."""
+    s, out = _saved(game), []
+    alive = bool(s) and bool(win.pids(s["exe"]))
+    for q in s.get("queue", []):
+        if q["state"] == "running":
+            crashed = q["crashes"] + (not alive)
+            out.append(mark(game, q["id"], crashes=crashed, state="crashes the game" if crashed > 1 else "waiting", note="the game closed during it" if not alive else q["note"]))
+    return out
+
+
+def ceiling(game: str, steps: list[str], seconds: float = 12, tell=lambda s: None, focus: bool = True) -> dict:
+    """The dearest graphics steps left out, all at once. A wall for these steps, and only for these."""
+    r = attempt(game, f"ceiling: {len(steps)} dearest graphics steps left out", seconds, free=True, tell=tell, focus=focus, skip=steps)
+    s = state(game)
+    s["ceiling"] = {"steps": steps, "fps": r["sides"][1]["fps"], "from": r["sides"][0]["fps"], "verdict": r["verdict"], "at": r["at"]}
+    keep(game, s)
+    return r
 
 
 def look(game: str, **wish) -> dict:
@@ -456,12 +593,13 @@ def look(game: str, **wish) -> dict:
     out, spot, number = {}, home() / "looks" / f"{time.strftime('%Y%m%d-%H%M%S')}-{where.name}", s.get("last", 0)
     try:
         with win.Watchdog(s["exe"]) as dog:
-            for k, side in enumerate("AB"):
+            for turn, k, n in ((0, 0, 1), (1, 1, 2), (2, 0, 1)):  # A B B A: a scene that drifts slowly then differs as much without the change
+                side = "AB"[k]
                 number += 1
-                push(where, number, items, dll, s["set"], hold=k)
+                push(where, number, items + holds(s), dll, s["set"], hold=k)
                 _wait(where, dog, lambda r: next((x for x in r if x[0] == "C" and x[1] == str(number)), None), 15, "The lab in the game does not answer.")
                 dog.sleep(1.5)  # filters that work over time need some frames to settle
-                out[side] = win.shots(s["exe"], spot, side, 2, 0.7)
+                out.setdefault(side, []).extend(win.shots(s["exe"], spot, f"{side}{turn}" if turn == 2 else side, n, 0.7))
     finally:
         push(where, 0, [], dll, s["set"])
     keep(game, {**state(game), "last": number})
@@ -587,6 +725,10 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
             expect("a changed patch is swapped in without a restart", t["build"] != a and t["gain"] > 0.8, f"build {a} -> {t['build']}, {t['gain']:+.0%}")
             t = go(name, "a value in memory", mem=[f"{_export(exe, 'quality'):#x}:f=4,3"])
             expect("a value in memory is flipped", t["verdict"] == "faster" and 0.05 < t["gain"] < 0.6, f"{t['gain']:+.0%}")
+            set_values(name, [f"{_export(exe, 'quality'):#x}:f=9"])
+            t = go(name, "a key, with a value held on both sides", flips=["half"])
+            expect("a value held during a test holds on both sides", t["verdict"] == "faster" and t["sides"][0]["ms"] > 8.5, f"{t['sides'][0]['ms']} ms, was {r['rows'][0]['before']} fps")
+            set_values(name, [], True)
             t = go(name, "the function left out", code=[f"{_export(exe, 'work'):#x}=C3"])
             expect("a function is left out: what if it were free?", t["free"] and t["gain"] > 0.8, f"{t['gain']:+.0%}")
             t = go(name, "a key nobody asks for", flips=["ghost"])
@@ -609,6 +751,9 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
                 shader.build(where / "mine.hlsl", dear, "cs_5_0", where / "replace")
                 t = go(name, "the dear shader rewritten", shaders=[dear])
                 expect("a rewritten shader is swapped into the running game", not t["free"] and t["verdict"] == "faster", f"{t['gain']:+.0%}")
+                time.sleep(4)
+                calm = gpu.read(str(where / "gpu-steps.txt"), start=gpu.read(str(where / "gpu-steps.txt"), trial=t["id"])["seconds"] - 1.5)
+                expect("after an experiment the price list goes on", bool(calm["steps"]), f"{len(calm['steps'])} steps")
             else:
                 notes.append("No Direct3D 12 here: the graphics timer was not tested.")
     finally:

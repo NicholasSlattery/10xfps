@@ -48,9 +48,9 @@ class Symbols:
                     self.d.SymSetOptions(0x2 | 0x200 | 0x400)  # readable names, no error boxes, exact match only
                     # an explicit folder also keeps _NT_SYMBOL_PATH, and with it any server, out of this
                     self.d.SymInitializeW(self.h, str(pdb.parent), False)
-                ok = bool(self.d.SymLoadModuleExW(self.h, None, m.path, None, m.base, m.size, None, 0))
-            self.loaded[m.base] = ok
-        return self.loaded[m.base]
+                ok = self.d.SymLoadModuleExW(self.h, None, m.path, None, m.base, m.size, None, 0)
+            self.loaded[m.base] = ok  # where dbghelp put it: for a file that is not running, the address it was linked for
+        return bool(self.loaded[m.base])
 
     def name(self, m: "Module", rva: int) -> str:
         name, off = self.near(m, rva)
@@ -63,9 +63,26 @@ class Symbols:
         buf, off = C.create_string_buffer(88 + 2 * 1024), C.c_uint64()
         struct.pack_into("<I", buf, 0, 88)
         struct.pack_into("<I", buf, 80, 1000)
-        if not self.d.SymFromAddrW(self.h, m.base + rva, C.byref(off), buf):
+        if not self.d.SymFromAddrW(self.h, self.loaded[m.base] + rva, C.byref(off), buf):
             return "", 0
         return buf.raw[84:84 + 2 * struct.unpack_from("<I", buf, 76)[0]].decode("utf-16-le", "replace").rstrip("\0"), off.value
+
+    def find(self, m: "Module", pattern: str, most: int = 5000) -> list[tuple[int, int, str]]:
+        """(address, size, name) of every function and variable whose name fits, * and ? as wildcards."""
+        if not self.open(m):
+            return []
+        out, base = {}, self.loaded[m.base]
+        kind = C.WINFUNCTYPE(C.c_int, C.c_void_p, C.c_uint32, C.c_void_p)
+
+        @kind
+        def one(info, _, __):
+            head = C.string_at(info, 84)
+            name = C.wstring_at(info + 84, struct.unpack_from("<I", head, 76)[0]).rstrip("\0")
+            out[struct.unpack_from("<Q", head, 56)[0] - base, name] = struct.unpack_from("<I", head, 28)[0]
+            return len(out) < most
+        self.d.SymEnumSymbolsW.argtypes = (C.c_void_p, C.c_uint64, C.c_wchar_p, kind, C.c_void_p)
+        self.d.SymEnumSymbolsW(self.h, base, pattern if set("*?") & set(pattern) else f"*{pattern}*", one, None)
+        return sorted((a, n, name) for (a, name), n in out.items())
 
     def close(self):
         if any(self.loaded.values()):
@@ -172,6 +189,16 @@ class Module:
                 return e[0]
             e = chain
         return e[0]
+
+    def whole(self, rva: int) -> tuple[int, int] | None:
+        """(start, end) of the function whose first piece begins here, with the chained pieces that follow it."""
+        f, first = self.functions(), self.entry(rva)
+        if not first:
+            return None
+        i, end = bisect.bisect_left(f, first) + 1, first[1]
+        while i < len(f) and f[i][0] == end and self.start(end) == first[0]:
+            i, end = i + 1, f[i][1]
+        return first[0], end
 
     def _leaf(self, rva: int) -> tuple[int, int]:
         """Small functions that call nothing have no table entry. They sit between two that do, split by INT3 padding."""
@@ -644,7 +671,7 @@ def _attach_code(out: dict, p: Process) -> None:
         if not m or m.system or m.bits != 64:
             continue
         rva = m.named[x] if x in m.named else int(x.rsplit("+", 1)[1], 16) if "!" not in x and "+" in x else next((a for a, n in m.exports() if x.endswith("!" + n)), None)
-        e = (m.entry(rva) or m._leaf(rva)) if rva is not None else None
+        e = (m.whole(rva) or m._leaf(rva)) if rva is not None else None
         if e and e[1] > e[0]:
             f = out["functions"].setdefault(x, {"hits": {}})
             try:

@@ -48,7 +48,7 @@ def roots() -> list[tuple[str, Path]]:
 
 
 def load() -> list[dict]:
-    """All notes. The user's own win over synced ones, which win over bundled ones."""
+    """All notes. The user's own win over synced ones, which win over bundled ones. The ones they hide are listed in "hides": they can be newer."""
     out: dict[str, dict] = {}
     for origin, root in roots():
         for p in sorted(root.glob("*/*.md")):
@@ -56,7 +56,9 @@ def load() -> list[dict]:
                 n = parse(p)
             except Fail:
                 continue
-            out.setdefault(n.get("id", p.stem), {**n, "origin": origin})
+            first = out.setdefault(n.get("id", p.stem), {**n, "origin": origin, "hides": []})
+            if first["path"] != n["path"] and first["body"] != n["body"]:
+                first["hides"].append({"origin": origin, "path": n["path"], "checked": n.get("checked")})
     return list(out.values())
 
 

@@ -84,10 +84,18 @@ Test yours against the original method on thousands of random inputs *before* it
 | `--shader <hash>` | runs your version of a shader on side B (Direct3D 12) | 5 to 20 s |
 | `fps lab look ...` | photographs the same spot off and on, Butteraugli compares | 6 s |
 | `fps lab prove ...` | 3 runs a side, in turns, every frame recorded | 6 x 30 s |
-| `fps lab set key=1` | holds it, so that somebody can play with it | at once |
+| `fps lab set key=1` | holds it, so that somebody can play with it. `--reset` lets go | at once |
+| `fps lab set 0x164cf30:f=0.001` | holds a value in memory during every test, on both sides | at once |
+| `fps lab add ...`, `fps lab run` | a queue: the most promising idea first, risky ones last; a crash costs one idea, the rest goes on after the restart | about 10 s per idea |
+| `fps lab spot "<save, place, view>"` | keeps the place, a picture and its fps. After a restart, `fps lab spot` shows both pictures | at once |
+| `fps lab ceiling` | the 8 dearest graphics steps left out together. A wall for those steps only, never a reason to stop | 12 s |
 
 Both sides see the same place at the same temperature, which two starts of a game never do. The user must stand still, or play a
 part that repeats. Results carry the build's number: an old build can never pass for a new one.
+
+**A world that stands still shows small gains.** Clouds, animals and the sun move the frame rate more than most cures do. Find the game's clock, its time scale or its pause
+(`fps live --names "*time*scale*"`, `--settings`, `--find 1`), then hold it nearly still with `fps lab set 0x...:f=0.001`, or detour it in `patch.c` with a key of its own. Not 0: many
+games divide by it. A fixed camera helps in the same way. Prove the winner once more at normal speed.
 
 It counts frames in Direct3D 9, 10, 11, 12 and OpenGL. **Vulkan**: call `frame_done()` in `patch.c` from something that runs once per frame.
 Something the lab cannot hot-swap (code that runs only while loading)? Then a restart is right. Write *all* such ideas first, one key each, and
@@ -99,10 +107,28 @@ let one start answer them.
 - Graphics card, everything else: RenderDoc, PIX or Nsight (big installs, ask first), or leave passes out one by one in `patch.c` and read the
   difference. Then `fps price --gpu-steps "shadows=2.4" "fog=1.1" --fps 60 --source RenderDoc`.
 
+### What is broken?
+`fps hunt "<game>"` reads the newest profile and the game's folder, and lists where one broken thing could sit. The price list cannot show it: a library that uses one core of twelve
+looks like any other cost. What to do with a lead:
+
+| Lead | Bold try |
+|---|---|
+| one thread does it all | `parallel`: split its largest loop over all cores. Independent items first (particles, cloth, animation, visibility), results collected before the next reader |
+| an old library (PhysX 2, an old upscaler, mixer, script engine) | `replace`: a DLL with the same exports and your own insides, or a newer version behind a thin translation. That is what UnhobbleX is |
+| a lock or the memory manager | `replace`: mimalloc behind malloc/free, a pool per thread, a counter per thread |
+| processor and graphics card take turns | `no-wait`: use last frame's answer; two or three copies of the buffer they share |
+| the driver on one thread (Direct3D 8/9, OpenGL) | `replace`: DXVK |
+| a whole pass that is dear by nature (shadows, reflections, light, upscaling) | `replace`: how do the newest engines do this very thing? Write that version, with the same inputs and outputs |
+
+First search if somebody did it already: `fps mods`, `fps radar --discover`, "<library> multithreaded replacement", "<engine> <pass> rewrite". Then write it. Test a replacement in a small program
+against the original, on real inputs written out from the game, before it goes near the game.
+
 ### What if it were free?
 Make the suspect disappear in the crudest way before you write a cure. The picture may break, that is fine for ten seconds; tell the user.
 - fps does not move: the profile was misread, or something else is waiting next to it. Next step. You just saved a day.
-- It moves: now you know the most that any cure can give. Write that number down (`--step` does).
+- It moves: now you know the most that doing this step cheaper can give. Write that number down (`--step` does).
+- Your own key left out only a part of the step? Then "nothing" says nothing about the rest. `--whole` is for keys that leave out all of it.
+- It never tells you that a game cannot get faster. It cannot see the lock, the lonely thread or the wrong library next door.
 
 ### Then the cure
 Go through the kinds of cure in SKILL.md, and take a *different kind* when one fails. What usually fits:
@@ -129,6 +155,8 @@ Go through the kinds of cure in SKILL.md, and take a *different kind* when one f
 - Keys asked only once, when the game starts, cannot be flipped. The lab says `NEVER RUN` when nothing asked during the test.
 
 ### Find the place
+- `fps live "<game>" --settings r_`: the names of hidden settings in the exe, with the table their values are in. `--names "*shadow*"`: the developers' own names of functions and
+  values, if the game shipped its `.pdb` (the scan says **symbols**).
 - `fps live "<game>" --text r_shadow_dist`: where a setting's name stands, which code uses it, and the values in its table. Old engines keep hundreds of
   settings that no menu shows.
 - No name? `fps live --find 60`, change it in the game's menu, `fps live --find 75 --again`, until few are left. Then `lab try --mem`.
