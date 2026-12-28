@@ -592,7 +592,10 @@ def _stuck(runs: dict, trail: list[tuple[float, list[str], bool]]) -> list[dict]
     innermost function that was there for most of that moment. It may be slow every time and simply be called rarely."""
     seconds = trail[-1][0] - trail[0][0]
     moments = []
-    for r in runs.values():
+    present = Counter(x for _, names, _ in trail for x in set(names))
+    for x, r in runs.items():
+        if present[x] > 0.5 * len(trail):  # there most of the time: short gaps between calls get missed, and it looks like one long call
+            continue
         usual = sorted(q[2] for q in r)[len(r) // 2]
         moments += [(long, start, i0) for start, i0, long in r if 0.04 <= long < seconds * 0.5 and long > 4 * usual]
     out: list[dict] = []
