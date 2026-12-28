@@ -15,7 +15,7 @@ FOLDERS = ("bin", "cache", "changes", "downloads", "looks", "runs", "synced", "t
 WHAT = {"downloads": "downloaded fixes (can be fetched again)", "recordings": "raw recordings (the results are kept)",
         "pictures": "picture heatmaps", "cache": "PCGamingWiki pages", "old backups": "backups of changes already undone",
         "backups": "backups that make undo work", "tools": "tools you still use", "programs": "PresentMon and Butteraugli",
-        "results": "benchmark results", "notes": "your notes and the shared ones"}
+        "results": "benchmark results and profiles", "patches": "engine patches you wrote", "notes": "your notes and the shared ones"}
 
 
 def size(path: Path) -> int:
@@ -89,7 +89,7 @@ def report() -> dict:
     for group, p in disposable():
         loose[group] = loose.get(group, 0) + size(p)
     keep = {"backups": size(h / "changes") - loose.get("old backups", 0), "tools": size(h / "tools"), "programs": size(h / "bin"),
-            "results": size(h / "runs") - loose.get("recordings", 0), "notes": size(h / "knowledge") + size(h / "synced")}
+            "patches": size(h / "patches"), "results": size(h / "runs") - loose.get("recordings", 0), "notes": size(h / "knowledge") + size(h / "synced")}
     return {"folder": str(h), "total": size(h), "can_go": loose, "kept": keep}
 
 
@@ -105,7 +105,7 @@ def remove(notes_too: bool) -> dict:
         raise Fail(f"{len(active)} changes are still in place, and their backups are in here: {', '.join(active)}. "
                    "Run `fps undo --all` first.")
     h, before = home(), size(home())
-    for name in FOLDERS + (("knowledge",) if notes_too else ()):  # by name: the folder could hold other things
+    for name in FOLDERS + (("knowledge", "patches") if notes_too else ()):  # by name: the folder could hold other things
         shutil.rmtree(h / name, ignore_errors=True)
     left = sorted(p.name for p in h.iterdir())
     if not left:

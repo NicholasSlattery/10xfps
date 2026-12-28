@@ -68,6 +68,13 @@ def edit_ini(text: str, section: str, key: str, value: str) -> str:
     """Set one key, touching nothing else. Unreal and Source inis repeat keys and sections, so no configparser."""
     nl = "\r\n" if "\r\n" in text else "\n"
     lines = text.splitlines()
+    if not section and any(l.strip() for l in lines) and not any(re.match(r"\s*(\[|[^\s=]+\s*=)", l) for l in lines):
+        at = next((i for i, l in enumerate(lines) if l.split(None, 1)[:1] and l.split(None, 1)[0].lower() == key.lower()), None)
+        if at is None:  # "key value" files without an equals sign, such as 4A's user.cfg (Metro)
+            lines.append(f"{key} {value}")
+        else:
+            lines[at] = f"{lines[at].split(None, 1)[0]} {value}"
+        return nl.join(lines) + nl
     start = 0 if not section else next(
         (i + 1 for i, l in enumerate(lines) if l.strip().lower() == f"[{section.lower()}]"), None)
     if start is None:

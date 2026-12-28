@@ -60,7 +60,9 @@ Then just talk:
 4. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
    complained about. Is it the CPU, the GPU, or a cap?
    Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
-5. **Climb.** PC settings, known fixes, game settings, a new graphics layer, a home-made engine patch, a new engine.
+5. **Go into the code.** Known fixes first. Then it looks for stutters that come back at the same moment in every run, profiles the
+   running game (no admin rights, no symbols needed), names the function that is stuck, and writes a patch for it.
+   Lower settings are offered last, and never counted as the win.
 6. **Shrink.** Keep the smallest set of changes that holds the win.
 7. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
    and checks that nothing got slower.
@@ -150,6 +152,9 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
 | `goal` | turns "optimize it" into the brief |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
+| `launch` | start the game through its own store, so that it is signed in |
+| `profile` | which functions in the running game eat the time, which one is stuck during a hitch, and its hot instructions |
+| `patch new / build` | the skeleton of an engine patch: a DLL the game loads by itself, with byte checks, an ini and a log |
 | `look` | does it still look the same? Butteraugli on screenshots, with a heatmap |
 | `apply` `snapshot` `manual` `changes` `undo` | change things and take them back |
 | `compact` | how much smaller the game could be on disk; `--apply` does it, `undo` reverts it |

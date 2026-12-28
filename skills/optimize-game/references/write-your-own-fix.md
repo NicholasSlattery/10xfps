@@ -1,6 +1,6 @@
 # Write your own engine fix
 
-For single-player games without anti-cheat, on a copy the user owns, when the limit is `cpu` or hitches and no fix exists.
+For single-player games without anti-cheat, on a copy the user owns. When the limit is `cpu`, and for hitches always.
 
 Agents have done this and shipped it:
 
@@ -11,7 +11,21 @@ Agents have done this and shipped it:
 | Attila Engine Performance Fix | one lock in the memory allocator stalled every thread | up to 6x campaign fps |
 
 ## 1. Find where the time goes
-Record the bad scene only, 20 to 30 seconds.
+Record the bad scene only, 20 to 30 seconds. Start with the built-in one; it needs nothing:
+
+`fps profile "<game>" --seconds 30 --label city`, then `--label city --code "Game.exe+0x1234"` for the hot instructions.
+
+- *runs itself*: the function's own instructions are slow. *including what it calls*: look one level down.
+- *waits*: that thread sleeps until another one is done. Find the other one.
+- *STUCK*: normally done within a frame, this time not. The chain behind it (`< caller < caller`) shows what it was doing.
+- `fps scan` says **symbols**? The developers left their `.pdb` in the folder, and the profile shows real function names. Rare and
+  worth a lot: read the names of the callers before anything else.
+- Names like `Game.exe+0x1234` are addresses, because most games ship without symbols. Middleware DLLs (PhysX, HairWorks, FMOD) do
+  export names, and that is often where the answer is. Look for text near the function: file names, error messages.
+- Compare a profile of the hitch with one of a quiet stretch. What appears only in the first is the suspect.
+- Is the hitch gone with one feature off? Then you know whose code it is. Use settings as a **detective**, not as the cure.
+
+Need more:
 - **Windows Performance Recorder/Analyzer** (free, no injection): CPU Usage (Sampled) for hot code, CPU Usage (Precise)
   for waiting. Needs an administrator terminal: `wpr -start CPU -filemode`, play, `wpr -stop trace.etl`.
 - **Superluminal, Intel VTune, AMD uProf**: the same with better views.
@@ -28,6 +42,8 @@ Sort what you see into one of these, because each has its own cure:
 | Missing-file lookups, `stat` storms | remember the misses |
 | `Sleep(1)`, coarse timers, busy waiting | proper waits, `timeBeginPeriod` |
 | Hitches at area borders | spread creation over frames, load ahead |
+| A pipeline or shader built when first seen (`CreateGraphicsPipelineState`, `CreateComputePipelineState`, `CreateStateObject` on the stack) | build it during loading; keep an `ID3D12PipelineLibrary` on disk |
+| File read on the render thread (`NtReadFile` under it) | read ahead into the file cache |
 | Memory freed and allocated again in bulk | keep and reuse it |
 
 ## 2. Prove the idea cheaply
@@ -35,6 +51,7 @@ Before building anything, make the suspected cost disappear in the crudest way (
 instead of forty). If fps does not move, the profile was misread. Go back to 1.
 
 ## 3. Patch in memory, never on disk
+`fps patch new "<game>" --name <fix>` writes the skeleton: a proxy DLL with everything below already in it.
 - **Native:** a proxy DLL the game already loads (`version.dll`, `dinput8.dll`, `winmm.dll`, `d3d9.dll`; the scan shows
   its imports) or an `.asi` with Ultimate ASI Loader. Hook with MinHook or safetyhook. Match the game's bits.
 - **Unity Mono:** BepInEx + Harmony. **Unity IL2CPP:** BepInEx 6. **.NET/XNA:** Harmony or MonoMod.
@@ -44,6 +61,17 @@ Every patch must:
 2. have its own on/off key in an `.ini`, on by default only if measured;
 3. write one log line saying whether it is active;
 4. leave the game's files untouched, so deleting the DLL removes it.
+
+## When the graphics card is the limit
+Average fps then needs cheaper GPU work. Harder without source code, and honest results are often "nothing found". In order:
+1. **Find the expensive pass.** NVIDIA Nsight Graphics or Microsoft PIX show the milliseconds of each. RenderDoc cannot show ray
+   tracing. These are big installs: ask first.
+2. **Switch passes off one by one.** ReShade's add-on interface (BSD, `crosire/reshade`, the build with full add-on support) lets a
+   small DLL see every pipeline as it is created, skip single draws and dispatches, and hand in changed shader code
+   (`create_pipeline`, `draw`, `dispatch`, `dispatch_rays`). Skip a pass: how many ms come back, and is anything missing?
+3. **Look for waste**: a pass that draws what another covers, full resolution where half looks the same (check with `fps look`),
+   tessellation far past the pixel size, work for things off screen, one done twice.
+4. Heat counts: a laptop card at its power or temperature limit gets faster when it wastes less anywhere.
 
 ## 4. Prove it is right, not just fast
 - Run the original and your version side by side on the same input and compare the results. Then break your version on

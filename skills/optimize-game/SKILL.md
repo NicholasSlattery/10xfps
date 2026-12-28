@@ -9,6 +9,9 @@ license: MIT
 The user says "optimize Borderlands 2". You turn that into a goal nobody sane would set, then chase it with numbers
 nobody can argue with. **Delusional goal, honest scoreboard.**
 
+**The job is to make the game's code waste less, not to pick lower settings.** Anyone can turn shadows down. Lower settings
+are a trade the user can make, offered last and reported apart; they are never the win.
+
 The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below, `fps` means
 `python "<this skill's folder>/scripts/fps.py"`. Every command has `--help` and `--json`.
 
@@ -24,17 +27,49 @@ The CLI is `scripts/fps.py` next to this file (Python 3.10+, no packages). Below
    Why it is worded that way: `references/delusional-goals.md`.
 4. **Measure before touching anything.** See *Measuring*. The first result names the limit, and the limit decides
    which fixes can work at all.
-5. **Climb.** Machine, known fixes, settings, layer swaps, engine patch, new engine. One change at a time, each measured,
-   each undoable. Nothing in the notes for this game, or stuck? `fps radar --discover`, then search the web for
+5. **Climb: first what costs the user nothing.** Machine, known fixes, then **the code** (see *Into the code*), layer swaps, new
+   engine. One change at a time, each measured, each undoable. Nothing in the notes for this game, or stuck? `fps radar --discover`, then search the web for
    "<game> performance fix", "<engine> <symptom> fix" and the game's PCGamingWiki page (the scan prints the link).
-6. **Shrink.** Drop changes one by one and keep the smallest set that holds the win.
-7. **Save disk space, last.** `fps compact "<game>"` estimates what Windows' own compression would save, without changing
+6. **Then the trades.** Settings that lower the picture: at most 6 launches or 20 minutes of testing, single passes, the likely
+   three or four only, never a sweep of everything. Confirm the best one with 3 runs a side. Ask before applying it.
+7. **Shrink.** Drop changes one by one and keep the smallest set that holds the win.
+8. **Save disk space, last.** `fps compact "<game>"` estimates what Windows' own compression would save, without changing
    anything. Worth it: say so, `--apply`, and measure once more. Slower? Undo it. (Note `compress-files`.)
-8. **Report and remember.** The compare table, what is installed, how to undo it, what did nothing. Then write the note
+9. **Report and remember.** Two tables: **free wins** (same picture) and **trades** (what they cost). Then what is installed, how to undo it, what did nothing. Then write the note
    (*Remembering*). A failed attempt written down is worth as much as a win.
 
 Do steps 1 to 4 without asking permission: they only read. Before the first change to the game's files, say in one or
 two sentences what you will install and that it can be undone.
+
+## Into the code
+
+Not optional. In every game without anti-cheat, do at least steps 1 to 3 before you test a single setting. Full guide:
+`references/write-your-own-fix.md`.
+
+1. **Same-spot hitches.** After 2 or more runs of one path, `bench run` lists the hitches that return at the same moment. Chance
+   does not do that: some function does something expensive there, every time. This is the best target there is, also when the
+   graphics card is the limit.
+2. **Profile.** While the bad moment plays: `fps profile "<game>" --seconds 30`. No admin, no injection. It names the functions
+   that eat the time, who waits for whom, and which one was `STUCK` during a hitch. `--code "<function>"` shows its hot
+   instructions.
+3. **Name a cause** in one sentence: "X compiles a shader on the render thread the first time fur is seen". Or say plainly that the
+   profile shows none, and why.
+4. **Prove it cheaply, then patch.** `fps patch new "<game>" --name <fix>` gives a DLL the game loads by itself, with pattern search,
+   byte checks, import hooks, timing, an ini and a log. First only time the suspect. Then cure it. `fps patch build`, `fps apply`,
+   measure with the switch on and off.
+
+Tell the user when you start a patch: it can take hours and may fail. A cause found and not cured is still worth a note.
+
+## Starting the game
+
+- **Always through its store**: `fps launch "<game>"`, options after `--`. An Epic game started from its exe has no login, so it
+  opens a sign-in page in the browser *every time*. Epic takes launch options only in its own window; the command says what the
+  user has to paste.
+- **Do as many passes as possible in one launch**, and say beforehand how many launches there will be and how long it takes.
+- **Watch the first launch.** Uses almost no CPU for a minute? It is waiting for a click: a dialog, a login, a safe-mode question.
+  Look at the screen or ask; do not wait for a timeout.
+- **Never kill the game.** Let it close by itself. After a kill many games ask about safe mode at the next start, which can reset
+  settings, and unsaved results are gone. Set time limits at three times what you expect.
 
 ## Measuring
 
@@ -57,7 +92,7 @@ fps bench compare "<game>" baseline dxvk
 - **better** is the only word that counts as a win. It means every run beat every baseline run, by 3% or more, with at
   least 3 runs each.
 - Match the metric to the complaint: stutter is 1% low, 0.1% low and hitches per minute, not average fps.
-- No way to capture? The game's own benchmark, or CapFrameX/MangoHud with `fps bench import`. Nothing at all? Then say
+- No way to capture? The game's own benchmark (`bench import` reads Metro's `b_res.tmp` as it is), or CapFrameX/MangoHud with `fps bench import`. Nothing at all? Then say
   the result is **not measured**. Never fill in a number from an article or from memory as if it were the user's.
 
 ## Reading the limit
@@ -129,8 +164,8 @@ unless they say `--notes-too`.
 
 ## When nothing exists yet: write the fix
 
-This is where the 10x lives. If the limit is `cpu`, the game is single-player and the ladder is used up, profile it and
-patch the engine: `references/write-your-own-fix.md`. Agents have already shipped such fixes for Oblivion Remastered,
+This is where the 10x lives. If the game is single-player, profile it and patch the engine:
+`references/write-your-own-fix.md`. Do not wait for the limit to be `cpu`: hitches are nearly always code. Agents have already shipped such fixes for Oblivion Remastered,
 Total War: ATTILA and the PhysX library itself. Tell the user it is a bigger job, then go.
 
 ## Remembering

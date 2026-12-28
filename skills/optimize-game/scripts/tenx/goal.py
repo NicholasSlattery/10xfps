@@ -34,8 +34,9 @@ this mistake is an agent that optimized cold launch when the user had complained
 ## The ladder. Climb when a rung stops paying.
 1. **Machine.** {machine_rung}
 2. **Known fixes.** {fix_rung}
-3. **Settings that cost frames and show nothing.** Find the two or three that matter in this scene by measuring.
 {upper_rungs}
+**Trades, last and apart.** Settings that lower the picture are not a win, they are an offer. At most 6 launches of testing;
+confirm the best; ask before applying. Report free wins and trades in two tables.
 
 Tapped out? Before stopping: re-read the limit (it moves after every win), record one lap with a different
 view of the problem (hitches instead of average, loading instead of combat), and try the next rung twice.
@@ -56,17 +57,18 @@ BOLD = """\
 You have permission to be bold: wrap or replace the graphics API, swap libraries, profile the engine, write a
 native patch, or move the game to a rebuilt engine. Boiling the ocean is fine."""
 UPPER = """\
-4. **Swap the layer.** Graphics API translation, newer upscaler libraries, a replaced physics or audio library.
-5. **Fix the engine.** Profile it, find the hot function, patch it in memory (references/write-your-own-fix.md).
+3. **Fix the code.** This is the job. Hitches that return at the same moment are bugs with an address. `fps profile` names the
+   function, also without symbols; `fps patch new` gives the DLL to cure it in (references/write-your-own-fix.md).
    Agents have shipped this: Oblivion Remastered, Total War: ATTILA, legacy PhysX.
-6. **Leave the engine.** Source port, reimplementation, 64-bit rebuild (note `source-ports`)."""
+4. **Swap the layer.** Graphics API translation, newer upscaler libraries, a replaced physics or audio library.
+5. **Leave the engine.** Source port, reimplementation, 64-bit rebuild (note `source-ports`)."""
 CAREFUL = """\
 This game has anti-cheat ({ac}), so be bold everywhere except inside the game: the PC, the driver, Windows,
 every setting, every launch option its developer documents. No DLLs, wrappers, hooks or replaced files, ever."""
 UPPER_CAREFUL = """\
-4. **Around the game.** Driver version, per-game driver settings, the driver's own upscaler override, which GPU and
+3. **Around the game.** Driver version, per-game driver settings, the driver's own upscaler override, which GPU and
    which display output it uses, background load, memory speed, temperatures and power limits.
-5. **There is no rung 5.** Patching this game risks the account. Report what is left to its developer instead."""
+4. **There is no rung 4.** Patching this game risks the account. Report what is left to its developer instead."""
 
 
 def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, limit: str | None, fps: str,

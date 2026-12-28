@@ -103,6 +103,16 @@ def load(path: Path, process: str | None = None) -> dict:
             "generated_frames_ignored": generated}
 
 
+def load_all(path: Path, process: str | None = None) -> list[dict]:
+    """One result per run. 4A's benchmark (Metro) keeps all passes in one XML file, in microseconds."""
+    head = path.read_bytes()[:400]
+    if b"<benchmark_results" not in head:
+        return [load(path, process)]
+    text = path.read_text("utf-8", "replace")
+    runs = [[int(x) / 1000 for x in re.findall(r"<unsignedInt>(\d+)<", part)] for part in text.split("<_delta_frames>")[1:]]
+    return [metrics([x for x in r if x > 0]) for r in runs if len(r) >= 100]
+
+
 def low(frames: list[float], share: float) -> float:
     """fps of the average frame among the slowest `share` of frames."""
     worst = sorted(frames, reverse=True)[:max(1, round(len(frames) * share))]
@@ -111,11 +121,14 @@ def low(frames: list[float], share: float) -> float:
 
 def metrics(ft: list[float], gpu=None, cpu=None) -> dict:
     total = sum(ft)
-    hitches, window = 0, []
+    hitches, window, spots, at = 0, [], [], 0.0
     for f in ft:
+        at += f
         if len(window) >= 15:
             mid = st.median(window)
             hitches += f > 2 * mid and f - mid > 8
+            if f > 1.8 * mid and f - mid > 8:
+                spots.append([round(at / 1000, 1), round(f), round(mid)])
         window = (window + [f])[-31:]
     out = {"frames": len(ft), "seconds": round(total / 1000, 1), "avg_fps": round(len(ft) * 1000 / total, 1),
            "low1_fps": round(low(ft, 0.01), 1), "low01_fps": round(low(ft, 0.001), 1),
@@ -129,6 +142,7 @@ def metrics(ft: list[float], gpu=None, cpu=None) -> dict:
         out["gpu_busy"] = round(min(gs, 1), 2)
         out["cpu_busy"] = round(min(cs, 1), 2) if cs is not None else None
         out["limit"] = ("gpu" if gs >= 0.9 else "unknown" if cs is None else "cpu" if cs >= 0.85 else "cap-or-wait")
+    out["spots"] = sorted(spots, key=lambda x: x[2] - x[1])[:60]  # [second, ms, usual ms]
     out["cap"] = caps.detect(ft, out.get("limit"))
     if out["cap"]:  # a limiter inside the game looks like CPU work, so the steady rate decides
         out["limit"] = "cap-or-wait"
@@ -141,6 +155,29 @@ LIMITS = {"gpu": "GPU-bound: the graphics card is the limit. Resolution, upscali
           "cap-or-wait": "Neither is busy: a frame cap, V-Sync, the display, or the game waiting on something. "
                          "Remove the cap before drawing any conclusion.",
           "unknown": "GPU time was recorded but not CPU time, and the GPU is not the limit."}
+
+
+def repeated(runs: list[dict], within: float = 0.7) -> list[dict]:
+    """Hitches at the same moment in most runs of the same path. Chance does not do that: the game does something there."""
+    if len(runs) < 2:
+        return []
+    out: list[dict] = []
+    for t, ms, usual in sorted((s for r in runs for s in r.get("spots", [])), key=lambda s: -s[1]):
+        if any(abs(o["at"] - t) <= 2 * within for o in out):
+            continue
+        hit = [max((s[1] for s in r.get("spots", []) if abs(s[0] - t) <= within), default=None) for r in runs]
+        seen = [h for h in hit if h]
+        if len(seen) >= max(2, len(runs) * 0.6):
+            out.append({"at": t, "ms": seen, "runs": len(runs)})
+    return out[:8]
+
+
+def repeated_text(found: list[dict]) -> list[str]:
+    if not found:
+        return []
+    return ["SAME-SPOT HITCHES: these come back at the same moment, so the game's own code causes them. That is a bug to find, not a "
+            "setting to pick:"] + [f"  at {h['at']} s: {', '.join(map(str, h['ms']))} ms ({len(h['ms'])} of {h['runs']} runs)" for h in found] + [
+            "  Next: `fps profile` over that moment (references/write-your-own-fix.md)."]
 
 
 def runs_dir(game: str) -> Path:

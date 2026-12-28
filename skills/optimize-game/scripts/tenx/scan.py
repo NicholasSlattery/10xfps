@@ -164,6 +164,7 @@ def scan(game: dict) -> dict:
     if out["injected"]:
         out["warnings"].append("Already has " + ", ".join(out["injected"]) + " next to the exe: a wrapper or mod may "
                                "be installed. Identify it before adding another.")
+    out["symbols"] = [Path(out["exe"]).stem + ".pdb"] if out["exe"] and Path(out["exe"]).with_suffix(".pdb").is_file() else []
     out["benchmark_files"] = sorted(files.real[f] for f in files if f.endswith((".exe", ".bat"))
                                     and "benchmark" in Path(f).name)[:5]
     out["cap_settings"] = caps.settings(game["name"], root, files)

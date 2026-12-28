@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import json
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import Fail, __version__, bench, caps, changes, compact, games, github, goal, hw, kb, look, scan, storage, wiki  # noqa: E402
+from tenx import Fail, __version__, bench, caps, changes, compact, games, github, goal, hw, kb, launch, look, patch, profile, scan, storage, wiki  # noqa: E402
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -55,7 +56,10 @@ def do_scan(a):
             L.append(f"  {label:<11} " + ", ".join(f"{k} {v}" for k, v in s[key].items()))
     L.append(f"  anti-cheat  {', '.join(s['anticheat']) or 'none found in the files (ask if it is played online)'}")
     if s["benchmark_files"]:
-        L.append(f"  benchmark   {', '.join(s['benchmark_files'])}")
+        L.append(f"  benchmark   {', '.join(s['benchmark_files'])}"
+                 + ("  (in the game's folder; Epic's launcher does not show it)" if s["store"] == "epic" else ""))
+    if s["symbols"]:
+        L.append(f"  symbols     {', '.join(s['symbols'])}: `profile` can name the game's real functions")
     if s["cap_settings"]:
         L.append("  cap/v-sync  " + "; ".join(dict.fromkeys(f"{c['key']}={c['value']} ({Path(c['file']).name})" for c in s["cap_settings"][:6])))
     L += [f"  ! {w}" for w in s["warnings"]]
@@ -126,9 +130,9 @@ def do_bench(a):
     out = []
     if a.what == "import":
         for f in a.files:
-            m = bench.load(Path(f), a.process)
-            bench.save(g["name"], a.label, m, a.scene)
-            out.append(m)
+            for m in bench.load_all(Path(f), a.process):
+                bench.save(g["name"], a.label, m, a.scene)
+                out.append(m)
     else:
         exe = a.process or Path(scan.scan(g)["exe"] or "").name
         if not exe:
@@ -148,6 +152,7 @@ def do_bench(a):
          f"{m['hitches_per_min']} hitches/min" for i, m in enumerate(out)]
     limits = {m["limit"] for m in out if m.get("limit")}
     L += [bench.LIMITS[x] for x in sorted(limits)]
+    L += bench.repeated_text(bench.repeated(bench.read(g["name"], a.label)["runs"]))
     held = next((m for m in out if m.get("cap")), None)
     if held:
         L += ["", caps.question(held["cap"], held.get("gpu_busy"), ask_wiki(g["name"], g.get("appid")))]
@@ -173,6 +178,41 @@ def do_snapshot(a):
     m = changes.snapshot(scan.scan(games.find(a.game)), a.name)
     return {"id": m["id"], "files": len(m["listing"])}, (
         f"Remembered {len(m['listing'])} files. Run the installer now. Right after it, always:\n  {ME} snapshot --done {m['id']}\nUndo: {ME} undo {m['id']}")
+
+
+def do_launch(a):
+    g = games.find(a.game)
+    r = launch.start(g, scan.scan(g)["exe"] or "", a.options)
+    return r, "\n".join([f"{r['exe']} is running, started through {r['through']}."]
+                        + [f"! It is waiting for an answer: {x}\n  Ask the user to answer it. Safe mode can reset settings." for x in r["dialogs"]])
+
+
+def do_profile(a):
+    s = scan.scan(games.find(a.game))
+    folder = bench.runs_dir(s["name"])
+    if a.code:
+        text = profile.disassemble(profile.load(folder, a.label), a.code)
+        return {"code": text}, text
+    if s["anticheat"]:
+        raise Fail(f"{s['name']} uses {', '.join(s['anticheat'])}, which treats a profiler as an attack. Not done.")
+    exe = a.process or Path(s["exe"] or "").name
+    if a.delay:
+        print(f"Recording {a.seconds} s of {exe} in {a.delay} s...", file=sys.stderr, flush=True)
+        time.sleep(a.delay)
+    r = profile.record(exe, a.seconds, a.hz, a.threads)
+    path = folder / f"profile-{a.label}.json"
+    path.write_text(json.dumps(r), "utf-8")
+    return {k: v for k, v in r.items() if k != "functions"}, (
+        profile.describe(r) + f"\n\nSee the hot instructions of one: {ME} profile \"{a.game}\" --label {a.label} --code \"<module+0x...>\"")
+
+
+def do_patch(a):
+    if a.what == "new":
+        p = patch.new(scan.scan(games.find(a.game)), a.name, a.proxy)
+        return {"folder": str(p)}, f"Write your code between the lines in {p / 'patch.c'}\nThen: {ME} patch build --name {a.name}"
+    r = patch.build(a.name)
+    return r, (f"Built {r['dll']} ({r['bits']}-bit)\nInstall, with undo: {ME} apply \"<game>\" --name {a.name} --put \"{r['dll']}\" "
+               f"--put \"{r['ini']}\" --leaves {a.name}.log\nThen measure with each key in {a.name}.ini on and off.")
 
 
 def do_manual(a):
@@ -344,6 +384,23 @@ def main(argv=None) -> int:
     c.add_argument("--dry-run", action="store_true")
     c.add_argument("--anticheat-is-off", action="store_true",
                    help="only when the user confirmed they start the game offline with anti-cheat disabled")
+    c = cmd("launch", do_launch, "start the game through its own store, so it is signed in")
+    c.add_argument("game")
+    c.add_argument("options", nargs="*", help="launch options, after --")
+    c = cmd("profile", do_profile, "which functions in the running game eat the time, and which one is stuck during a hitch")
+    c.add_argument("game")
+    c.add_argument("--label", default="last")
+    c.add_argument("--seconds", type=float, default=20)
+    c.add_argument("--delay", type=float, default=0)
+    c.add_argument("--hz", type=int, default=250)
+    c.add_argument("--threads", type=int, default=6, help="how many of the busiest threads")
+    c.add_argument("--process")
+    c.add_argument("--code", metavar="FUNCTION", help="show this recorded function's machine code with the hot spots")
+    c = cmd("patch", do_patch, "start and build a native patch: a DLL the game loads by itself")
+    c.add_argument("what", choices=["new", "build"])
+    c.add_argument("game", nargs="?")
+    c.add_argument("--name", required=True)
+    c.add_argument("--proxy", help="which DLL to stand in for; the default is the first that fits")
     c = cmd("snapshot", do_snapshot, "remember a game folder before running someone else's installer; --done right after it")
     c.add_argument("game", help="the game, or with --done the snapshot's id")
     c.add_argument("--name")

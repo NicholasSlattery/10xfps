@@ -5,6 +5,7 @@ import os
 import random
 import shutil
 import struct
+import subprocess
 import sys
 import tempfile
 import time
@@ -17,7 +18,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, compact, games, github, goal, kb, look, pe, scan, storage, wiki  # noqa: E402
+from tenx import Fail, bench, caps, changes, compact, games, github, goal, kb, launch, look, patch, pe, profile, scan, storage, wiki  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -126,11 +127,11 @@ class Goal(Base):
         return goal.brief(s, hw, kb.candidates(set(s["facts"]), bool(anticheat)), None, "10x", None, "fps")
 
     def test_bold_without_anticheat(self):
-        self.assertIn("Fix the engine", self.brief([]))
+        self.assertIn("Fix the code", self.brief([]))
 
     def test_careful_with_anticheat(self):
         text = self.brief(["BattlEye"])
-        self.assertNotIn("Fix the engine", text)
+        self.assertNotIn("Fix the code", text)
         self.assertNotIn("permission to be bold", text)
         self.assertIn("No DLLs", text)
 
@@ -479,6 +480,111 @@ class Compact(Modded):
         (self.game / "dstorage.dll").write_bytes(b"x")
         with self.assertRaisesRegex(Fail, "DirectStorage"):
             compact.apply(self.scan(), "xpress8k")
+
+
+class SameSpot(Base):
+    def test_repeated_hitches_are_told_from_random_ones(self):
+        r = random.Random(3)
+
+        def run(own):
+            ft = [r.gauss(20, 1) for _ in range(4000)]
+            ft[2000] = 150  # about second 40 in every run
+            ft[own] = 120
+            return bench.metrics(ft)
+        found = bench.repeated([run(500), run(1300), run(3100)])
+        self.assertEqual(len(found), 1)
+        self.assertAlmostEqual(found[0]["at"], 40, delta=1)
+        self.assertEqual(len(found[0]["ms"]), 3)
+        self.assertEqual(bench.repeated([run(500)]), [])
+
+    def test_metro_benchmark_file(self):
+        p = self.tmp / "b_res.tmp"
+        one = "<_delta_frames>" + "<unsignedInt>20000</unsignedInt>\n" * 200 + "</_delta_frames>"
+        p.write_text('<?xml version="1.0"?><benchmark_results_m>' + one * 3 + "</benchmark_results_m>")
+        runs = bench.load_all(p)
+        self.assertEqual([x["avg_fps"] for x in runs], [50.0] * 3)
+
+
+class Launch(Base):
+    def test_through_the_store(self):
+        self.assertIn("apps/ns%3Aitem%3Aapp?action=launch", launch.command({"store": "epic", "epic_id": "ns:item:app"}, []))
+        with self.assertRaisesRegex(Fail, "Launch Options"):
+            launch.command({"store": "epic", "epic_id": "a"}, ["-benchmark"])
+        self.assertEqual(launch.command({"store": "folder", "exe": "x.exe"}, ["-a"]), ["x.exe", "-a"])
+
+
+@unittest.skipUnless(sys.platform == "win32", "Windows only")
+class KeyValueConfig(unittest.TestCase):
+    def test_metro_style(self):
+        text = "aim_assist 1.\nunbindall\nbind forward kW\nr_quality_level 4\n"
+        self.assertEqual(changes.edit_ini(text, "", "r_quality_level", "3"), text.replace("level 4", "level 3"))
+        self.assertEqual(changes.edit_ini(text, "", "r_fur", "0"), text + "r_fur 0\n")
+        self.assertEqual(changes.edit_ini("a=1\n", "", "b", "2"), "a=1\nb=2\n")
+        self.assertEqual(changes.edit_ini("", "", "b", "2"), "b=2\n")
+
+
+class EngineWork(Base):
+    """Find a slow function and a hitch in a real program without symbols, then cure the hitch with a built patch."""
+
+    def test_profile_then_patch(self):
+        toy = ROOT / "tests/toy"
+        self.game.mkdir()
+        try:
+            patch.build("nothing")
+        except Fail:
+            pass
+        where = Path(os.environ.get("ProgramFiles(x86)", "")) / "Microsoft Visual Studio/Installer/vswhere.exe"
+        vs = subprocess.run([str(where), "-latest", "-products", "*", "-requires", "Microsoft.VisualStudio.Component.VC.Tools.x86.x64", "-property",
+                             "installationPath"], capture_output=True, text=True).stdout.strip() if where.is_file() else ""
+        if not vs:
+            self.skipTest("no C compiler")
+        bat = self.game / "b.cmd"
+        bat.write_text(f'@call "{vs}\\VC\\Auxiliary\\Build\\vcvars64.bat" >nul\n@cl /nologo /O2 /MT /LD "{toy / "engine.c"}" /Fe:engine.dll\n'
+                       f'@cl /nologo /O2 /MT /Zi /D_CRT_SECURE_NO_WARNINGS "{toy / "game.c"}" engine.lib /Fe:toygame.exe /link /DEBUG /OPT:REF\n')
+        r = subprocess.run(["cmd", "/c", str(bat)], cwd=self.game, capture_output=True, text=True)
+        exe = self.game / "toygame.exe"
+        self.assertTrue(exe.is_file(), r.stdout + r.stderr)
+
+        game = subprocess.Popen([str(exe), "3000"], stdout=subprocess.DEVNULL, cwd=self.game)
+        try:
+            time.sleep(0.5)
+            code, out, err = cli("profile", str(self.game), "--process", "toygame.exe", "--seconds", "6", "--json")
+        finally:
+            game.kill()
+            game.wait()
+        self.assertEqual(code, 0, err + out)
+        self.assertEqual(json.loads(out)["symbols"], ["toygame.exe"])
+        t = json.loads(out)["threads"][0]
+        self.assertEqual(t["self"][0][0], "toygame.exe!burn", t)
+        total = dict(map(tuple, t["total"]))  # the stack was unwound: frame() holds the time of what it calls
+        self.assertGreaterEqual(total["toygame.exe!frame"], total["toygame.exe!burn"] + total["engine.dll!load_fur"] - 0.02)
+        hitch = next(s for s in t["stuck"] if s["ms"] > 100)
+        self.assertEqual((hitch["function"], hitch["called_by"][0]), ("engine.dll!load_fur", "toygame.exe!frame"), t)
+
+        scanned = self.scan(exe=str(exe))
+        scanned["exe"], scanned["anticheat"] = str(exe), []
+        folder = patch.new(scanned, "fur-fix")
+        src = (folder / "patch.c").read_text("utf-8")
+        src = src.replace("static void install(void) {", "static int my_fur(int i) { return i; }\nstatic void install(void) {")
+        src = src.replace("    /*\n    if", '    if (on("fur")) say("fur: %s", hook_import(game, "engine.dll", "load_fur", my_fur) ? "active" : "NOT active");\n    /*\n    if')
+        (folder / "patch.c").write_text(src, "utf-8")
+        (folder / "fur-fix.ini").write_text("[patches]\nfur=1\n")
+        b = patch.build("fur-fix")
+
+        def worst():
+            text = subprocess.run([str(exe), "300"], capture_output=True, text=True, cwd=self.game, timeout=60).stdout.split()[1:]
+            return sorted(map(float, text))[-2]
+        self.assertGreater(worst(), 100)
+        m = changes.apply(scanned, "fur-fix", [b["dll"], b["ini"]], [], leaves=["fur-fix.log"])
+        self.assertLess(worst(), 100)
+        self.assertIn("fur: active", (self.game / "fur-fix.log").read_text())
+        changes.undo(m["id"])
+        self.assertGreater(worst(), 100)
+        self.assertFalse((self.game / "fur-fix.log").exists())
+
+    def test_refused_with_anticheat(self):
+        with self.assertRaisesRegex(Fail, "banned"):
+            patch.new({"anticheat": ["BattlEye"], "name": "X"}, "abc")
 
 
 class Storage(Modded):

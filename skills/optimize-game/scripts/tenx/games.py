@@ -66,14 +66,16 @@ def installed() -> list[dict]:
         except ValueError:
             continue
         if Path(j.get("InstallLocation") or "?").is_dir():
-            out.append({"name": j.get("DisplayName", ""), "path": j["InstallLocation"], "store": "epic", "appid": None})
+            out.append({"name": j.get("DisplayName", ""), "path": j["InstallLocation"], "store": "epic", "appid": None,
+                        "epic_id": ":".join(j.get(k) or "" for k in ("CatalogNamespace", "CatalogItemId", "AppName")).strip(":")})
     uninstall = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"  # newer Epic launchers write only this
     seen = {os.path.normcase(g["path"]) for g in out}
     for sub in _reg("HKEY_CURRENT_USER", uninstall) or []:
         if sub.startswith("EpicGames-"):
             name, path = (_reg("HKEY_CURRENT_USER", rf"{uninstall}\{sub}", k) for k in ("DisplayName", "InstallLocation"))
             if name and path and Path(path).is_dir() and os.path.normcase(path) not in seen:
-                out.append({"name": name, "path": path, "store": "epic", "appid": None})
+                out.append({"name": name, "path": path, "store": "epic", "appid": None,
+                            "epic_id": _reg("HKEY_CURRENT_USER", rf"{uninstall}\{sub}", "EpicAppId")})
     for base, store, name_key, path_key in (
             (r"SOFTWARE\WOW6432Node\GOG.com\Games", "gog", "gameName", "path"),
             (r"SOFTWARE\WOW6432Node\Ubisoft\Launcher\Installs", "ubisoft", None, "InstallDir")):
