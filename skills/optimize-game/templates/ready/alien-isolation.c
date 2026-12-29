@@ -32,6 +32,9 @@
  * ini: flip=0
  * ini: ; frames per second at most, 0 = no limit. The game is old: players report missing sounds above about 105 fps (PCGamingWiki). On battery 60 saves the most
  * ini: pace=0
+ * ini: ; this counts from the start of the game, all others within a second
+ * ini: [start]
+ * ini: keys=flip
  *
  * ---- Alien: Isolation: the same picture with less work (Direct3D 11, 32 bit) ----
  * Everything here is recognised by what it is, not by where it is: a shader by its hash, a picture by its format. What is not recognised runs as
@@ -611,21 +614,9 @@ static void wake_install(HMODULE g) { (void)g; say("wake: NOT active, for the 32
 #endif
 
 /* ---- between two frames ---- */
-static void reread(void) { /* a changed ini counts within a second */
-#ifndef TENX_LAB
-    static double at; static FILETIME was; WIN32_FILE_ATTRIBUTE_DATA a; char v[64], all[400] = ""; double t = now_ms();
-    if (t - at < 1000) return;
-    at = t; if (!GetFileAttributesExA(ini, GetFileExInfoStandard, &a) || !CompareFileTime(&a.ftLastWriteTime, &was)) return;
-    if (was.dwHighDateTime) {
-        for (int i = 0; i < nswitches; i++) { GetPrivateProfileStringA("patches", switches[i].key, "0", v, sizeof v, ini); switches[i].value = atof(v); snprintf(all + strlen(all), sizeof all - strlen(all), " %s=%g", switches[i].key, switches[i].value); }
-        say("keys now:%s", all);
-    }
-    was = a.ftLastWriteTime;
-#endif
-}
 static void frame_end(void) {
     static int n, next = 1000; int m;
-    reread(); if (edge.on) edge_alone();
+    if (edge.on) edge_alone();
     drop(&zc.k); FREE(zc.src); zc.on = 0; zc.cand = NULL; zc.nth = -1;
     for (int i = 0; i < 8; i++) if (zc.ok[i] < 0) zc.ok[i]++;
     w_lights = on("lights"); w_corners = on("corners"); w_copies = on("copies"); w_glass = on("glass"); w_marks = on("marks"); w_final = on("final"); wake_key();

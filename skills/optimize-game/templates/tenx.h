@@ -258,11 +258,10 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) { (void)reserved;
 #endif
 /* Is what the ini switches on really at work? A hook can sit in the right place and never be reached, which looks exactly like a cure that does
  * nothing. So the log says after each minute which keys were used so far, until all of them were. */
-static DWORD WINAPI roll_call(void *unused) {
-    char all[4000], v[64], used[2000], idle[2000], before[2000] = "?";
-    (void)unused;
-    for (int minute = 0; minute < 240; minute++) {
-        Sleep(minute ? 60000 : 20000); used[0] = idle[0] = 0;
+static int roll_call(void) {
+    static char all[4000], used[2000], idle[2000], before[2000] = "?"; char v[64];
+    {
+        used[0] = idle[0] = 0;
         GetPrivateProfileStringA("patches", NULL, "", all, sizeof all, ini);
         for (char *k = all; *k; k += strlen(k) + 1) {
             int was = 0; char *to; GetPrivateProfileStringA("patches", k, "0", v, sizeof v, ini);
@@ -273,9 +272,34 @@ static DWORD WINAPI roll_call(void *unused) {
         }
         if (strcmp(idle, before)) say("used so far:%s; on but not used yet:%s", used[0] ? used : " none", idle[0] ? idle : " none");
         strcpy(before, idle);
-        if (!idle[0]) break;
     }
-    return 0;
+    return !idle[0];
+}
+/* A changed ini counts within a second, so that a patch can be switched on and off while the game runs. Not the keys under [start]: what they do is
+ * decided when the game starts, and half of it switched later would be a mix nobody has tried. */
+static void reread(void) {
+    static FILETIME seen; static char late[1000]; WIN32_FILE_ATTRIBUTE_DATA a; char v[64], word[64];
+    if (!GetFileAttributesExA(ini, GetFileExInfoStandard, &a) || !CompareFileTime(&a.ftLastWriteTime, &seen)) return;
+    if (!seen.dwHighDateTime) { late[0] = ' '; GetPrivateProfileStringA("start", "keys", "", late + 1, sizeof late - 2, ini); strcat(late, " "); }
+    seen = a.ftLastWriteTime;
+    for (int i = 0; i < nswitches; i++) {
+        Switch *s = &switches[i]; double x;
+        snprintf(word, sizeof word, " %s ", s->key);
+        if (strstr(late, word)) continue;
+        GetPrivateProfileStringA("patches", s->key, "0", v, sizeof v, ini); x = atof(v);
+        if (x == s->value) continue;
+        s->value = x;
+        for (int k = 0; k < nedits; k++) if (edits[k].s == s) edit_set(&edits[k], (int)x != 0);
+        say("%s is now %g", s->key, x);
+    }
+}
+static DWORD WINAPI keeper(void *unused) {
+    int done = 0;
+    (void)unused; say("the ini is watched: this patch reads its keys again when it changes");
+    for (int second = 1;; second++) {
+        Sleep(1000); reread();
+        if (!done && second < 14400 && second % 60 == 20) done = roll_call();
+    }
 }
 BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) {
     (void)reserved;
@@ -292,7 +316,7 @@ BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) {
         shaders_install();
 #endif
         INSTALL();
-        CloseHandle(CreateThread(NULL, 0, roll_call, NULL, 0, NULL));
+        CloseHandle(CreateThread(NULL, 0, keeper, NULL, 0, NULL));
     }
     return TRUE;
 }

@@ -12,8 +12,8 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, games, github, goal, gpu, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
-                  live, look, mods, patch, profile, ready, rewrite, ride, scan, sensors, shader, storage, wiki, win)
+from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, games, github, goal, gpu, hands, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
+                  live, look, mods, patch, profile, ready, rewrite, ride, scan, scene, sensors, session, shader, storage, switch, wiki, win)
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -244,6 +244,33 @@ def choose_on(name: str, on: str | None) -> str:
     return "" if not on else t["id"] if on == t.get("id") else choose.target(on)["id"]
 
 
+def say(x: str) -> None:
+    print(x, file=sys.stderr, flush=True)
+
+
+def played(a, sc: dict, exe: str, inside, tmp: Path) -> list[dict]:
+    """`bench run --play`: a scene of the user's own, every run the same way."""
+    scene.guard(sc)
+    out = []
+    with win.Watchdog(exe) as dog, scene.Driver(sc["name"], a.play, dog.check, say) as d:
+        if a.runs > 1 and not scene.repeats(d.s):
+            raise Fail("This scene has no way back to its start: one run for each start of the game. --runs 1")
+
+        def take(during):
+            if inside:
+                return lab.run(sc["name"], d.seconds, 0, True, during)
+            csv = tmp / f"{a.label}-{len(list(tmp.glob(a.label + '-*.csv'))) + 1}.csv"
+            with sensors.Watch() as w:
+                bench.capture(exe, round(d.seconds) + 1, 0, csv, dog, during)
+            m = {**bench.load(csv, exe), "load": w.summary()}
+            csv.unlink()
+            return m
+        for i in range(a.runs):
+            say(f"Run {i + 1} of {a.runs}: {d.seconds:.0f} s of {a.play}, hands off keyboard and mouse.")
+            out.append(d.measured(take))
+    return out
+
+
 def do_bench(a):
     if a.what == "setup":
         p = bench.presentmon()
@@ -268,10 +295,7 @@ def do_bench(a):
     if a.what == "same":
         r = bench.same_place(g["name"], a.benchmark, a.real)
         ledger.benchmark(g["name"], r)
-        L = [f"Built-in benchmark {r['fps'][0]} fps ({', '.join(r['limit'][0]) or 'limit unknown'}), real game {r['fps'][1]} fps ({', '.join(r['limit'][1]) or 'limit unknown'}): {r['off']:+.0%}."]
-        L.append("Close enough: use the benchmark, and check the final result once in the real spot." if r["ok"] else
-                 "NOT THE SAME WORK. Do not tune for this benchmark: it does something the real game does not. Measure in the real spot from now on, and write this in the note.")
-        return r, "\n".join(L)
+        return r, "\n".join(bench.describe_same(r))
     out = []
     if a.what == "import":
         for f in a.files:
@@ -279,14 +303,19 @@ def do_bench(a):
                 bench.save(g["name"], a.label, m, a.scene, on=choose_on(g["name"], a.on))
                 out.append(m)
     else:
-        exe = a.process or exe_of(scan.scan(g))
+        sc = scan.scan(g)
+        exe = a.process or exe_of(sc)
         now = installed(g["name"])
         inside = lab.active(g["name"])  # then the lab counts the frames
         names = sorted([f"{x['name']} ({x['id'][:15]})" for x in now if x is not inside and x["name"] != "lab"] + (lab.held(lab.state(g["name"]), lab.folder(g["name"])) if inside else []))
         trade = a.trade or any(m.get("trade") for m in now)
         tmp = bench.runs_dir(g["name"]) / "raw"
         tmp.mkdir(exist_ok=True)
-        for i in range(a.runs):
+        if a.play:
+            out = played(a, sc, exe, inside, tmp)
+            for m in out:
+                bench.save(g["name"], a.label, m, scene.label(scene.read(g["name"], a.play)), names, trade)
+        for i in range(0 if a.play else a.runs):
             print(f"Run {i + 1} of {a.runs}: play the scene. Recording {a.seconds} s of {exe} in {a.delay} s...",
                   file=sys.stderr, flush=True)
             if inside:
@@ -582,6 +611,18 @@ def do_rewrite(a):
         raise Fail(f"Cannot read or write the replay project: {e}") from e
 
 
+def with_scene(a, g: dict, go):
+    """Runs `go(driver)`, with a scene of the user's own that plays itself if --play names one."""
+    if not a.play:
+        return go(None)
+    sc = scan.scan(g)
+    scene.guard(sc)
+    with win.Watchdog(exe_of(sc)) as dog, scene.Driver(g["name"], a.play, dog.check, say) as d:
+        if not scene.repeats(d.s):
+            raise Fail("This scene has no way back to its start, and here the same way is needed several times.")
+        return go(d)
+
+
 def do_lab(a):
     if a.what == "selftest":
         r = lab.selftest(lambda x: print(x, file=sys.stderr, flush=True), a.api, a.bits, "warp" if a.warp else "hw", a.only)
@@ -611,7 +652,8 @@ def do_lab(a):
         r = lab.attempt(name, a.idea, a.seconds, step, a.cure or "", a.free, lambda x: print(x, file=sys.stderr, flush=True), not a.background, a.whole, **wish(a))
         return r, lab.describe(r) + booked(name, a.game, r)
     if a.what == "ride":
-        r = ride.ride(name, a.idea, a.seconds, a.parts, a.every, a.wait, not a.background, tell=lambda x: print(x, file=sys.stderr, flush=True))
+        go = (lambda d: ride.ride(name, a.idea, a.seconds, a.parts, a.every, a.wait, not a.background, play=d, tell=say))
+        r = with_scene(a, g, go)
         first = next((t for t in r["ideas"] if t["verdict"] in ("faster", "slower", "nothing")), None)
         return r, ride.describe(r) + (f"\nIn the books, one by one: {ME} tried \"{a.game}\" --step \"<which step>\" --cure <kind> --proof lab:{first['id']}" if first else "")
     if a.what == "same":
@@ -678,7 +720,9 @@ def do_lab(a):
             raise Fail("Undo the installed trade before this comparison.")
         def verify(items):
             return rewrite.evidence(scan.scan(g), a.exact, rewrite.enabled(items))
-        lab.prove(name, a.name, a.runs, a.seconds, before, a.scene or "", not a.background, lambda x: print(x, file=sys.stderr, flush=True), trade, a.everything, verify=verify if a.exact else None, **wish(a))
+        if a.play and not a.scene:
+            a.scene = scene.label(scene.read(name, a.play))
+        with_scene(a, g, lambda d: lab.prove(name, a.name, a.runs, a.seconds, before, a.scene or "", not a.background, say, trade, a.everything, verify=verify if a.exact else None, play=d, **wish(a)))
         return do_bench(argparse.Namespace(what="compare", game=a.game, before=f"{a.name}-off", after=f"{a.name}-on"))
     if a.what == "look":
         r = lab.look(name, **wish(a))
@@ -711,6 +755,89 @@ def do_lab(a):
     return r, "\n".join(L)
 
 
+def do_scene(a):
+    if a.what == "do":
+        exe = exe_of(scan.scan(games.find(a.game)))
+        sc = scan.scan(games.find(a.game))
+        scene.guard(sc, a.saves, a.no_saves or "")
+        p = hands.parse(a.steps)
+        win.show(exe)
+        with win.Watchdog(exe) as dog, hands.Hands(exe) as h:
+            h.play(p["events"], p["seconds"], None, dog.check)
+        shots = win.shots(exe, scene.folder(sc["name"]), "now")
+        return {"shots": [str(x) for x in shots]}, "Done. What the game shows now: " + ", ".join(map(str, shots))
+    g = games.find(a.game)
+    name = g["name"]
+    if a.what == "list":
+        every = [scene.read(name, x) for x in scene.names(name)]
+        return every, "\n".join(map(scene.describe, every)) or f"No scenes for {name} yet. The user plays one: {ME} scene record \"{a.game}\" --name <name> --text \"<which place>\". Or write it from steps: {ME} scene write --help"
+    sc = scan.scan(g)
+    if a.what == "saves":
+        if a.put_back is not None:
+            r = scene.put_back(name, exe_of(sc), a.put_back)
+            return r, f"{r['files']} save files are as they were at {r['from']}. What was there until now: {r['before'] or 'nothing'}"
+        r = scene.guard(sc, a.saves, a.no_saves or "")
+        return r, f"Saves: {', '.join(r['folders']) or r.get('why')}. Copy: {r['zip'] or 'none'}"
+    scene.allowed(sc)
+    if a.what == "write":
+        s = scene.write(name, exe_of(sc), a.name, a.text, a.way, a.run, a.back)
+        return s, scene.describe(s) + f"\nPlay it once and look: {ME} scene check \"{a.game}\" {a.name}"
+    if a.what == "record":
+        s = scene.record(name, exe_of(sc), a.name, a.text, a.mark, a.way, not a.no_back, tell=say)
+        return s, scene.describe(s) + f"\nNow let it play itself, hands off: {ME} scene check \"{a.game}\" {a.name}"
+    safe = scene.guard(sc, a.saves, a.no_saves or "")
+    if a.what == "check":
+        s = scene.check(name, a.name, a.times, say)
+        text = scene.describe(s)
+    else:
+        with win.Watchdog(exe_of(sc)) as dog, scene.Driver(name, a.name, dog.check, say) as d:
+            d.loop(a.minutes * 60)
+            s = {"rounds": len(d.windows)}
+        text = f"{s['rounds']} rounds of {a.name} played."
+    if safe["zip"] and (new := scene.changed_saves(safe["zip"])):
+        text += f"\nThe game wrote {len(new)} save files meanwhile, for example {new[0]}. The copy from before is {safe['zip']}. Back, with the game closed: {ME} scene saves \"{a.game}\" --put-back"
+    return s, text
+
+
+def do_session(a):
+    g = games.find(a.game)
+    name = g["name"]
+    if a.what == "stop":
+        session.end(name)
+        return {}, "The recording ends now."
+    if a.what == "list":
+        every = [session.read(name, x) for x in session.names(name)]
+        return [{k: v for k, v in x.items() if k != "parts"} for x in every], "\n".join(f"{x['name']}  {x['play_seconds'] / 60:.0f} min of play, {x['avg_fps']} fps, 1% low {x['low1_fps']}" for x in every) or "None yet."
+    if a.what == "show":
+        r = session.read(name, a.name or "")
+        return r, session.describe(r)
+    if a.what == "against":
+        r = session.against(name, a.label, a.name or "")
+        return r, session.describe_against(r)
+    if a.what == "turns":
+        r = switch.turns(name, a.seconds, say)
+        return r, switch.describe(r)
+    s = scan.scan(g)
+    if a.what == "ready":
+        r = session.prepare(s, say)
+        return r, (f"The recorder is in {name}" + (" already" if r["already"] else f" (as {r['proxy']}.dll)") + (f", with the {r['timer']} timer for graphics steps." if r["timer"] else ", counting frames; no graphics timer.")
+                   + f"\nThen, while the user plays: {ME} session record \"{a.game}\"\nOut again: {ME} lab off \"{a.game}\"")
+    r = session.record(name, a.minutes, a.wait, tell=say)
+    return r, session.describe(r) + f"\nWhat every step cost in real play, into the books: {ME} price \"{a.game}\" --session {r['name']}"
+
+
+def do_keys(a):
+    s = scan.scan(games.find(a.game))
+    if a.values:
+        patch.allowed(s)
+        if any("=" not in x for x in a.values):
+            raise Fail("Write key=value; 0 = off.")
+        r = switch.set_keys(s["name"], exe_of(s), dict(x.split("=", 1) for x in a.values))
+        return r, f"{r['patch']}: {', '.join(a.values)}. " + ("It counts now, in the running game." if r["now"] else "It counts from the next start of the game." if r["needs_restart"] else "It counts when the game starts.")
+    there = switch.installed(s["name"])
+    return there, "\n".join(f"{p['name']} ({p['ini']})\n" + "\n".join(f"  {k['key']}={k['value']:<4} {k['what'][:150]}" + (" [from the start of the game]" if k["start"] else "") for k in p["keys"]) for p in there) or f"No finished patch with keys is in {s['name']}."
+
+
 def do_hunt(a):
     s = scan.scan(games.find(a.game))
     ledger.need_goal(s["name"], a.game)
@@ -740,6 +867,11 @@ def do_price(a):
         end = gpu.read(where)["seconds"]
         r = gpu.read(where, max(0, end - a.last), 1e9, a.detail)
         ledger.price_gpu(name, r, f"the graphics timer, last {a.last:g} s", gpu.drawn_at(r), lab._timer(lab._saved(name)) if a.gpu is True else "")
+    if a.session is not None:
+        r = session.read(name, a.session)
+        if not r.get("price"):
+            raise Fail("That session has no graphics timing in it.")
+        ledger.price_gpu(name, r["price"], f"{r['play_seconds'] / 60:.0f} minutes of real play, session {r['name']}", gpu.drawn_at(r["price"]), r["api"])
     for which, steps in (("gpu", a.gpu_steps), ("cpu", a.cpu_steps)):
         if steps:
             if not a.fps:
@@ -1053,6 +1185,7 @@ def main(argv=None) -> int:
             x.add_argument("--benchmark", action="store_true", help="this is the game's built-in benchmark, not the real game")
             x.add_argument("--trade", action="store_true", help="the picture is lower than the user's own settings, or frames are generated")
             x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
+            x.add_argument("--play", metavar="SCENE", help="a scene of your own that plays itself (`fps scene`); it decides how long a run is")
         x.add_argument("--label", required=True, help="baseline, dxvk, ...")
         x.add_argument("--scene", help="the exact spot, so it can be repeated")
         x.add_argument("--process", help="exe name, if the scan picked the wrong one")
@@ -1176,6 +1309,8 @@ def main(argv=None) -> int:
         if name == "watts":
             x.add_argument("--turns", type=int, default=8)
             x.add_argument("--seconds", type=float, default=10, help="per turn")
+        if name in ("ride", "prove"):
+            x.add_argument("--play", metavar="SCENE", help="a scene of your own (`fps scene`) plays itself: every run goes the same way")
         if name in ("ride", "same", "watts"):
             x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
         if name in ("try", "add", "look", "prove", "watts"):
@@ -1194,7 +1329,55 @@ def main(argv=None) -> int:
     x.add_argument("--api", default="d3d11", choices=["d3d11", "d3d9", "d3d9ex", "gl"])
     x.add_argument("--bits", type=int, default=64, choices=[64, 32])
     x.add_argument("--warp", action="store_true", help="without a graphics card")
-    x.add_argument("--only", default="", choices=["code", "d3d11", "d3d12"], help="one part, while working on it; does not count as passed")
+    x.add_argument("--only", default="", choices=["code", "d3d11", "d3d12", "scene"], help="one part, while working on it; does not count as passed. scene: presses keys, so hands off")
+    c = cmd("scene", do_scene, "a benchmark of your own from real play, for games whose benchmark is missing or draws something else: it plays itself, again and again, and checks that it went the same way")
+    b = c.add_subparsers(dest="what", required=True)
+    for name, text in (("record", "the user plays it once and presses a key at the start, at the end, and back at the start"), ("write", "make it from steps, for an agent that plays by itself"),
+                       ("check", "play it a few times: does it go the same way, and what is the smallest gain it can prove?"), ("play", "round after round, as a stress test"),
+                       ("do", "send a few steps once, and take a picture: to find the way through a menu"), ("list", "the scenes of this game"), ("saves", "where the saves are, a copy of them now, or back to the copy")):
+        x = b.add_parser(name, parents=[common], help=text, description=text)
+        x.add_argument("game")
+        if name in ("check", "play"):
+            x.add_argument("name")
+        if name in ("record", "write"):
+            x.add_argument("--name", required=True, help="short, lower case: dark-corridor")
+            x.add_argument("--text", required=True, help="which save or level, where, what happens")
+        if name == "record":
+            x.add_argument("--mark", default="f8", help="the key that says `here`; take one the game does not use")
+            x.add_argument("--way", action="store_true", help="also keep what is done until the first mark: the way from the main menu")
+            x.add_argument("--no-back", action="store_true", help="only two marks: no way back, so it plays once for each start of the game")
+        if name == "write":
+            for part, text in scene.PARTS.items():
+                x.add_argument(f"--{part}", nargs="+", default=[], metavar="STEP", required=part == "run", help=text + ": key:enter hold:w+shift:2 look:900:0:0.8 click:left:0.5,0.4 wheel:-1 wait:2")
+        if name == "do":
+            x.add_argument("steps", nargs="+", metavar="STEP", help="key:enter  hold:w:2  look:900:0:0.8  click:left:0.5,0.4  wait:2")
+        if name == "check":
+            x.add_argument("--times", type=int, default=4)
+        if name == "play":
+            x.add_argument("--minutes", type=float, default=5)
+        if name == "saves":
+            x.add_argument("--put-back", nargs="?", const="", metavar="COPY", help="the newest copy, or this one; only with the game closed")
+        if name in ("check", "play", "do", "saves"):
+            x.add_argument("--saves", action="append", default=[], metavar="FOLDER", help="where the game keeps its saves, if the guess is wrong")
+            x.add_argument("--no-saves", metavar="WHY", help="there is nothing to lose, and how you know")
+    c = cmd("session", do_session, "record real play: where is it slow, what is dear there, and does the benchmark draw the same thing?")
+    b = c.add_subparsers(dest="what", required=True)
+    for name, text in (("ready", "put the recorder into the game (out again: lab off)"), ("record", "until the game closes, the time is up, or `session stop`"), ("stop", "end the recording"), ("show", "what a recording says"), ("list", "all recordings of this game"),
+                       ("against", "does a benchmark stand for real play? its runs against a session"), ("turns", "what does the installed patch give in real play? switched on and off while the user plays")):
+        x = b.add_parser(name, parents=[common], help=text, description=text)
+        x.add_argument("game")
+        if name == "against":
+            x.add_argument("label", help="runs recorded with the lab in the game")
+        if name in ("show", "against"):
+            x.add_argument("--name", help="which session; the newest without it")
+        if name == "record":
+            x.add_argument("--minutes", type=float, default=60)
+            x.add_argument("--wait", type=float, default=600, metavar="S", help="for the game to start")
+        if name == "turns":
+            x.add_argument("--seconds", type=float, default=160)
+    c = cmd("keys", do_keys, "the switches of the installed patch, and what they do; key=0 switches one off, also while the game runs")
+    c.add_argument("game")
+    c.add_argument("values", nargs="*", metavar="KEY=VALUE")
     c = cmd("hunt", do_hunt, "where could the ONE broken thing sit? one thread, one library, one lock: what a price list does not show")
     c.add_argument("game")
     c.add_argument("--label", help="which profile; the newest without it")
@@ -1205,6 +1388,7 @@ def main(argv=None) -> int:
     c.add_argument("--gpu", nargs="?", const=True, metavar="FILE", help="take the graphics side from the timer in the lab (or from this timer or file)")
     c.add_argument("--last", type=float, default=20, metavar="S", help="with --gpu: the last seconds of the recording")
     c.add_argument("--detail", action="store_true", help="with --gpu: every shader a step of its own. For full-screen effects, which all draw into pictures of one size")
+    c.add_argument("--session", nargs="?", const="", metavar="NAME", help="the graphics side from a recording of real play; the newest without a name")
     c.add_argument("--gpu-steps", nargs="+", metavar="NAME=MS", help="the graphics side by hand, from RenderDoc, PIX or Nsight")
     c.add_argument("--cpu-steps", nargs="+", metavar="NAME=MS")
     c.add_argument("--source", default="", help="which tool those come from")

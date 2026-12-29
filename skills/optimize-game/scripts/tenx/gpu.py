@@ -33,13 +33,13 @@ def _title(label: str, detail: bool, parts: bool = False) -> str:
     return f"{kind} {shader}".strip()
 
 
-def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, only: str = "", trial: int | None = None) -> dict:
+def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, only: str = "", trial: int | None = None, during: list | None = None) -> dict:
     """Average per frame between two times (seconds after the first picture), for each side of a flip. `trial`: only that experiment of the
-    lab; without it, only what ran while no experiment did."""
+    lab; without it, only what ran while no experiment did. `during`: only these pieces, [from, to] in seconds since the trial began."""
     keys: dict[int, tuple[int, str]] = {}
     sums: dict = defaultdict(lambda: defaultdict(lambda: [0.0, 0, 0.0]))
     sides: dict = defaultdict(lambda: [0, 0.0, 0.0, 0.0])
-    use, last, lost, now, wanted, began = False, 0.0, [], 0, trial or 0, None
+    use, last, lost, now, wanted, began, first = False, 0.0, [], 0, trial or 0, None, None
     for line in _file(name).read_text("utf-8", "replace").splitlines():
         t = line.split(" ", 3) if line[:1] == "K" else line.split()
         try:
@@ -50,6 +50,9 @@ def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, on
             elif t[0] == "S":
                 last = float(t[1])
                 use = start <= last < end and now == wanted
+                if use and during is not None:
+                    first = last if first is None else first
+                    use = any(a <= last - first < b for a, b in during)
                 if use:
                     began = last if began is None else began
                     s = sides[int(t[7])]
@@ -81,6 +84,60 @@ def read(name: str, start: float = 0, end: float = 1e9, detail: bool = False, on
         "steps": sorted(({"queue": q, "step": n, "ms": [round(by[s][0] / 1000, 3) for s in order], "commands": [round(by[s][1]) for s in order],
                           "triangles": [round(by[s][2]) for s in order]} for (q, n), by in rows.items()), key=lambda r: -max(r["ms"])),
     }
+
+
+def timeline(name: str, trial: int, part: float) -> list[dict]:
+    """The trial in pieces of `part` seconds: what every step cost in each of them, in ms per frame. One pass, also over an hour of play."""
+    keys: dict[int, str] = {}
+    out: list[dict] = []
+    now, first, cur = 0, None, None
+    for line in _file(name).read_text("utf-8", "replace").splitlines():
+        t = line.split(" ", 3) if line[:1] == "K" else line.split()
+        try:
+            if t[0] == "K":
+                keys[int(t[1])] = t[3]
+            elif t[0] == "X":
+                now, cur = int(t[1]), None
+            elif t[0] == "S":
+                cur = None
+                if now == trial:
+                    first = float(t[1]) if first is None else first
+                    i = int((float(t[1]) - first) / part)
+                    while len(out) <= i:
+                        out.append({"frames": 0, "steps": defaultdict(float)})
+                    cur = out[i]
+                    cur["frames"] += int(t[2])
+            elif t[0] == "T" and cur:
+                cur["steps"][int(t[1])] += float(t[2]) / 1000
+        except (IndexError, ValueError):
+            continue
+    for p in out:
+        by: dict = defaultdict(float)
+        for k, ms in p["steps"].items():
+            by[_title(keys.get(k, "?"), True)] += ms / max(1, p["frames"])
+        p["steps"] = dict(by)
+    return out
+
+
+def drawn(r: dict, most: int = 40) -> dict[str, float]:
+    """What a run drew, for `mix`: its dearest steps and their share of the card's work."""
+    return shares({s["step"]: s["ms"][0] for s in r["steps"]}, most)
+
+
+def shares(steps: dict[str, float], most: int = 40) -> dict[str, float]:
+    total = sum(steps.values())
+    return {k: round(v / total, 4) for k, v in sorted(steps.items(), key=lambda x: -x[1])[:most]} if total else {}
+
+
+def mix(a: dict[str, float], b: dict[str, float]) -> dict:
+    """How much of the card's work is the same work? 1 = the same steps in the same proportions. A benchmark with an effect that the game never
+    draws shows up here, also when both happen to run at the same frame rate."""
+    size = (sum(a.values()) + sum(b.values())) / 2
+    both = sum(min(a.get(k, 0), b.get(k, 0)) for k in {*a, *b})
+
+    def only(x, y):
+        return sorted(((k, round(v, 3)) for k, v in x.items() if v >= 0.02 and y.get(k, 0) < v / 10), key=lambda t: -t[1])[:8]
+    return {"same": round(both / size, 2) if size else 0.0, "only_a": only(a, b), "only_b": only(b, a)}
 
 
 def frame(name: str, start: float = 0, end: float = 1e9) -> dict:

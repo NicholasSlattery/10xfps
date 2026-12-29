@@ -69,6 +69,17 @@ def timed(rows: list[list[str]], number: int, build: str) -> list[tuple]:
     return out
 
 
+def inside(got: list[tuple], sides: int, windows: list[tuple]) -> list[tuple]:
+    """Only whole turns that lie inside a played round, with the time since that round began: then "at 20 s" is the same place in every round."""
+    out = []
+    for i in range(0, len(got) - sides + 1, sides):
+        r = got[i:i + sides]
+        for a, b in windows:
+            if a / 1000 + 1 <= r[0][4] and r[-1][4] <= b / 1000:
+                out.append([(*x[:4], x[4] - a / 1000) for x in r])
+    return [x for r in sorted(out, key=lambda r: r[0][4]) for x in r]
+
+
 def by_part(got: list[tuple], sides: int, parts: int) -> list[dict]:
     """The way cut into equal pieces of time, each judged on its own. Rounds stay whole."""
     rounds = [got[i:i + sides] for i in range(0, len(got) - sides + 1, sides)]
@@ -99,9 +110,10 @@ def _reached(rows: list, number: int, build: str, n: int, idea: dict) -> bool | 
     return any(seen) if seen else None
 
 
-def ride(game: str, texts: list[str], seconds: float = 60, parts: int = 6, every: int = 16, wait: float = 0, focus: bool = True, steps: dict | None = None, tell=lambda s: None) -> dict:
+def ride(game: str, texts: list[str], seconds: float = 60, parts: int = 6, every: int = 16, wait: float = 0, focus: bool = True, steps: dict | None = None, play=None, tell=lambda s: None) -> dict:
     """Up to five ideas and the game as it is, in turns of a few frames, while the picture moves. Every idea meets every part of the way.
-    `wait`: the game is not running yet; wait this long for it. `steps`: {name of the idea: (step, cure)} for the books."""
+    `wait`: the game is not running yet; wait this long for it. `steps`: {name of the idea: (step, cure)} for the books.
+    `play`: a scene.Driver. Round after round of the same way; what happens between two rounds does not count."""
     s, where = lab.state(game), lab.folder(game)
     plan, items, keys = ideas(where, texts, s["set"])
     if any(x["drawn"] for x in plan) and not s["timer"]:
@@ -136,7 +148,7 @@ def ride(game: str, texts: list[str], seconds: float = 60, parts: int = 6, every
                 if wrong:
                     raise Fail("NOT TESTED. " + "; ".join(wrong))
                 tell(f"{len(plan)} ideas in turns for up to {seconds:.0f} s, or until the game ends.")
-                dog.sleep(seconds)
+                play.loop(seconds) if play else dog.sleep(seconds)
             except Fail:
                 if win.pids(s["exe"]) or len(timed(lab.lines(where), number, b)) < 6 * sides:
                     raise
@@ -147,6 +159,8 @@ def ride(game: str, texts: list[str], seconds: float = 60, parts: int = 6, every
         time.sleep(1)  # the last words of the experiment
     rows = lab.lines(where)
     got = timed(rows, number, b)
+    if play:
+        got = inside(got, sides, play.windows)
     table = lab.judge([x[:4] for x in got], sides)
     if table[0]["rounds"] < 2:
         raise Fail(f"Only {len(got)} blocks: too few frames. Paused, or in a loading screen?")
