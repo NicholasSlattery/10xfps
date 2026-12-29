@@ -202,7 +202,9 @@ def do_install(a):
     L = [f"{r['name']} is in {s['name']}, with {', '.join(f'{k}={v}' for k, v in r['values'].items())}.", *(f"  {x}" for x in r["proof"])]
     if r["version"] == "moved":
         L.append("Your version of the game is another one than it was measured on. Every place it changes was found in yours, with the same code around it, but nobody has run it there yet: read its log after the first start, and look at the picture.")
-    if r["missing"]:
+    if r["missing"] and r["now"]:
+        L.append(f"WITHOUT {r['missing']}, so expect less than that number: they need shaders made from your own copy of the game, and in this version of the game they were not found.")
+    elif r["missing"]:
         L += [f"ONE PART IS STILL MISSING ({r['missing']}), so expect less than that number. It needs shaders made from your own copy of the game, and the first start hands them over:",
               f"  1. start the game, wait for the main menu, close it\n  2. run this again: {ME} install \"{a.game}\""]
     elif r["unseen"]:

@@ -7,7 +7,7 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | | |
 |---|---|
 | `games` `scan` `hw` | what is installed, what it is made of, what your PC is doing wrong |
-| `install` | puts a finished, measured patch into a game: one command, with undo. So far for Metro Exodus Enhanced Edition |
+| `install` | puts a finished, measured patch into a game: one command, with undo. So far for Metro Exodus Enhanced Edition and Alien: Isolation |
 | `preflight` | what to ask you once before the first start: charger, recording, overlays, free memory |
 | `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
 | `options` | what is there for this game already, how your PC differs from the one it was measured on, and what your agent should ask you; `--for steam-deck` for another machine |

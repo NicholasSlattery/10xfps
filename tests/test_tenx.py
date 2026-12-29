@@ -1432,7 +1432,8 @@ class Install(Base):
     def test_what_a_ready_patch_says(self):
         for n in patch.ready():
             a = ready.about(n)
-            self.assertTrue(a["proof"] and a["best"] and a["build"], n)
+            self.assertTrue(a["proof"] and a["best"], n)
+            self.assertEqual(bool(a["build"]), (patch.TEMPLATES / "ready" / f"{n}.places.json").is_file(), n)  # fixed addresses need to be found again
             keys = re.findall(r"(?m)^(\w+)=0$", patch.source({"exe": a["game"], "name": "x"}, n)[1])
             self.assertLessEqual(set(a["best"]), set(keys))
 
@@ -1473,6 +1474,9 @@ class Install(Base):
     def test_every_address_of_a_ready_patch_can_be_looked_up(self):
         for n in patch.ready():
             source = patch.TEMPLATES / "ready" / f"{n}.c"
+            if not ready.about(n)["build"]:  # checks the bytes itself
+                self.assertIn("memcmp(b + look[i].at", source.read_text("utf-8"))
+                continue
             t = places.table(source)
             self.assertEqual(t["build"], ready.about(n)["build"])
             text = re.sub(r"0x2804e8", "", source.read_text("utf-8"))  # a distance inside an object
@@ -1518,6 +1522,56 @@ class Install(Base):
         cli("undo", "--all")
         self.assertEqual([p.name for p in self.game.iterdir()], ["MetroExodus.exe"])
 
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_shaders_read_from_the_games_files_need_one_round(self):
+        try:
+            patch.compiler(32)
+        except Fail:
+            self.skipTest("no C compiler")
+        from tenx.recipes import alien_shaders as recipe
+        self.game_of()
+        exe = self.game / "MetroExodus.exe"
+        exe = exe.rename(self.game / "AI.exe")
+        made = [{"of": 0x1234, "role": "light", "code": b"DXBC", "x": 1, "y": 0.25, "cs": True, "tiles": False}]
+        real = patch.cl
+
+        def cl(folder, src, out, *a, **k):
+            real(folder, src, out, *a, **k)
+            (folder / out).write_bytes(b"MZ not a program")
+            return folder / out
+        with mock.patch.object(patch, "cl", cl):
+            code, out, err = cli("install", str(self.game))  # no shaders in this pretend game
+            self.assertEqual((code, "WITHOUT lights, corners, final" in out), (0, True), err)
+            where, ini = storage.home() / "patches/alien-isolation", self.game / "alien-isolation.ini"
+            self.assertFalse((where / "parts").exists())
+            self.assertIn("lights=0", ini.read_text())
+            ini.write_text(ini.read_text().replace("glass=1", "glass=0"))  # the user's own choice stays
+            for _ in range(2):  # the second time over the first
+                with mock.patch.object(recipe, "from_game", return_value=made):
+                    code, out, err = cli("install", str(self.game))
+                self.assertEqual((code, "WITHOUT" in out), (0, False), err)
+                self.assertIn('{0x00001234, "light", 1, 1.0f, 0.25f, 0, own_0, sizeof own_0}', (where / "parts/own11.h").read_text())
+                self.assertFalse((where / "parts/parts").exists())
+            self.assertIn("glass=0", ini.read_text())
+        cli("undo", "--all")
+        self.assertEqual([p.name for p in self.game.iterdir()], ["AI.exe"])
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows only")
+    def test_shaders_are_taken_apart_and_put_together_again(self):
+        from tenx.recipes import alien_shaders as recipe
+        code = recipe.compiled("Texture2D t : register(t0); SamplerState s : register(s0); cbuffer c : register(b0) { float4 k[2]; } float4 main(float4 p : SV_Position, float2 u : TEXCOORD0) : SV_Target "
+                               "{ float4 a = t.Sample(s, u) * k[1]; if (a.x > 0.5) a.yz = sqrt(a.zy); return a; }")
+        (self.tmp / "a_SHADERS_DX11_BIN.PAK").write_bytes(b"xDXBCx" + code + b"??" + code + b"DXBC")
+        self.assertEqual(recipe.shaders(self.tmp), [code])
+        text = recipe.listing(code)
+        again = recipe.listing(recipe.compiled(recipe.convert(text)))
+        for x in ("sample_indexable(texture2d)", "cb0[1]", "sqrt", "0.500000"):
+            self.assertIn(x, text)
+            self.assertIn(x, again)
+        self.assertEqual(recipe.from_game(self.tmp / "AI.exe"), [])  # nothing it knows: nothing made
+        with self.assertRaises(Fail):
+            recipe.compiled("no shader")
 
     def test_a_set_of_shaders_needs_one_for_each_step(self):
         a, b, other = (b"one", b"two", b"one at other settings")

@@ -12,7 +12,6 @@ import time
 from pathlib import Path
 
 from . import SKILL_DIR, Fail, home, pe
-from .profile import Module
 
 # DLLs that programs find in their own folder first, and that are small and simple enough to stand in for.
 PROXIES = ("version", "winmm", "dinput8", "xinput1_4", "xinput1_3", "xinput9_1_0", "dsound", "dbghelp", "winhttp", "wininet", "d3d9", "dxgi")
@@ -21,18 +20,28 @@ ELEVEN = "/* Direct3D 11 */"  # first line of a shaders.inc
 NO_NAMES = "static const char *name_of(void *pso) { (void)pso; return NULL; }\nstatic void names_install(HMODULE game) { (void)game; }\n"
 
 
-def _exports(dll: Path) -> list[str]:
+def _exports(dll: Path) -> dict[str, int]:
+    """Every function's name and number. Some programs ask by number (xinput1_3, wsock32)."""
     b = dll.read_bytes()
-    e = int.from_bytes(b[0x3C:0x40], "little")
-    n, opt = int.from_bytes(b[e + 6:e + 8], "little"), int.from_bytes(b[e + 20:e + 22], "little")
-    image = bytearray(int.from_bytes(b[e + 24 + 56:e + 24 + 60], "little"))
-    image[:0x1000] = b[:0x1000]
-    for i in range(n):  # lay the file out as Windows would
-        s = e + 24 + opt + i * 40
-        va, size, raw = (int.from_bytes(b[s + o:s + o + 4], "little") for o in (12, 16, 20))
-        image[va:va + size] = b[raw:raw + size]
-    m = Module(dll.name, 0, len(image), lambda at, k: bytes(image[at:at + k]))
-    return sorted({name for _, name in m.exports()})
+
+    def u(at: int, n: int = 4) -> int:
+        return int.from_bytes(b[at:at + n], "little")
+    e = u(0x3C)
+    opt = e + 24
+    parts = [[u(opt + u(e + 20, 2) + i * 40 + o) for o in (12, 8, 16, 20)] for i in range(u(e + 6, 2))]  # address, size, size in the file, place in the file
+
+    def at(rva: int) -> int:
+        return next(raw + rva - va for va, size, n, raw in parts if va <= rva < va + max(size, n))
+    d = u(opt + (112 if u(opt, 2) == 0x20B else 96))
+    if not d:
+        return {}
+    d = at(d)
+    first, count, names, numbers = u(d + 16), u(d + 24), u(d + 32), u(d + 36)
+    out = {}
+    for i in range(count):
+        s = at(u(at(names) + 4 * i))
+        out[b[s:b.index(b"\0", s)].decode("ascii")] = first + u(at(numbers) + 2 * i, 2)
+    return dict(sorted(out.items()))
 
 
 def ready() -> dict[str, str]:
@@ -68,7 +77,7 @@ def forward(folder: Path, proxy: str, bits: int) -> None:
     real = root / ("System32" if bits == 64 else "SysWOW64") / f"{proxy}.dll"
     # A 32-bit game that opens System32 is sent to SysWOW64 by Windows.
     target = str(root / "System32" / proxy).replace("\\", "\\\\")
-    (folder / "exports.h").write_text("".join(f'#pragma comment(linker, "/export:{x}={target}.{x}")\n' for x in _exports(real)), "utf-8")
+    (folder / "exports.h").write_text("".join(f'#pragma comment(linker, "/export:{x}={target}.{x},@{n}")\n' for x, n in _exports(real).items()), "utf-8")
     (folder / "target.txt").write_text(f"{proxy} {bits}\n", "utf-8")
 
 

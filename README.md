@@ -51,6 +51,15 @@ In the real level, standing at the lake: 82.8 to 101.7 fps. Nobody has played a 
 
 Metro reuses lighting and shadows between frames. These results cover visual checks only. Fast lighting changes can trail.
 
+| Alien: Isolation | Before | After | |
+|---|---|---|---|
+| **Real play**, a short walk, Ultra, 2560x1440 | 314 fps | **359 fps** | **+14%**, 1% low 212 to 247. Standing still +10 to +29%, depending on the view |
+| Its own benchmark, everything at the highest, 2560x1600 | 148.5 fps | 213.3 fps | +44%, 1% low 109 to 153, at the same watts |
+
+<sub>RTX 4060 laptop. Real play: the finished patch turned on and off inside one start. Its hooks cost about 2%, which these numbers leave out. Against the game without the patch, only two starts a side: +6 and +9% at one spot, +7 and +27% at another.
+The benchmark ran 3 times a side with the lab version of the same parts. The picture looked the same.
+[Every part, and what failed](skills/optimize-game/knowledge/games/alien-isolation.md).</sub>
+
 You do not have to repeat the work. [Install the skill](#install), then tell your agent:
 
 > install the finished Metro Exodus patch
@@ -62,7 +71,8 @@ git clone https://github.com/NicholasSlattery/10xfps
 python 10xfps/skills/optimize-game/scripts/fps.py install "Metro Exodus Enhanced Edition"
 ```
 
-- **It takes two rounds.** Run it, start the game and load a level, quit, run it again (also after you change between Ultra and Extreme). The second round builds the light part from your own game's shaders, because we do not ship game code.
+- **Alien: Isolation**: the same command with its name, and one round is enough.
+- **Metro takes two rounds.** Run it, start the game and load a level, quit, run it again (also after you change between Ultra and Extreme). The second round builds the light part from your own game's shaders, because we do not ship game code.
 - **It needs** Python 3.10+, Windows, [Microsoft's free C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (several GB), and the game. It was measured on the Epic
   version; in any other it looks for the same code, and if an update changed some of it, it refuses and changes nothing.
 - **Your antivirus may block it.** The file is new and unsigned, and Windows Defender flagged some of our own test builds. Then it stops and says so. Do not switch your antivirus off for it.
@@ -157,8 +167,8 @@ GitHub opens the pull request. `fps kb sync` brings everyone's notes to your PC.
 A weekly job (`fps radar`) checks for new releases of known fixes and looks for new ones, and posts what it finds as an issue, so the next UnhobbleX gets noticed within days.
 
 ### Most wanted
-- `measured` notes for any game. There is **one** so far.
-- The Metro patch on other graphics cards, on the Steam version, on a Steam Deck, and after an evening of real play
+- `measured` notes for any game. There are **two** so far.
+- The Metro and Alien: Isolation patches on other graphics cards, on the Steam versions, on a Steam Deck, and after an evening of real play
 - UnhobbleX against [Shatter](https://github.com/Arecsu/shatter) in Mirror's Edge
 - DXVK against native Direct3D 9 on NVIDIA and AMD under Windows
 - Myths, with numbers
