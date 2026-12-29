@@ -30,6 +30,11 @@
  * ini: engine_tsr=0
  * ini: ; A TRADE while standing still: fog every second frame. It runs in every frame as soon as you move or turn
  * ini: fog_half=0
+ * ini: ; NOT PROVEN YET, two parts for a more even beat, no more fps. In the lab they halved the jitter between frames, but no full benchmark was run with them.
+ * ini: ; 1 = far shadow zones and light probes are worked on in the frames in which the bounced light rests (needs sun_shadow=2 and light_half=1)
+ * ini: even_frames=0
+ * ini: ; a frame that comes earlier than this share (in %) of the usual time after the last one waits for it: 97 was tried, 0 = off (counts from the start of the game)
+ * ini: pace=0
  *
  * ---- Metro Exodus Enhanced Edition: the far zones of the sun shadow take turns ----
  * The engine draws the landscape into a 4096 x 4096 shadow sheet with four zones (0 to 5, 15, 45 and 300 m) and does all four again
@@ -42,9 +47,13 @@
 #define SLICE 0xb0           /* a zone's data: +0x14 its crop (x, y, width, height inside its own quarter), +0x30 its matrices */
 #define CASTERS 0x250        /* a zone's lists: +0x530 and +0x534 "still busy", +0x554 number of see-through things */
 #define MARK 0x2a5c0000u
-static const BYTE plans[3][4] = {{0, 0, 0, 0}, {8, 4, 8, 12}, {12, 10, 12, 6}}; /* zones that rest in each of four frames, as bits */
+static const BYTE plans[4][4] = {{0, 0, 0, 0}, {8, 4, 8, 12}, {12, 10, 12, 6}, {14, 8, 14, 4}}; /* zones that rest in each of four frames, as bits. The last: sun_shadow=2 with even_frames=1 */
 static BYTE *base;
 static BYTE keep[4][SLICE]; static float seen_at[4][3], seen_dir[4][3]; static int good[4], resting, turn; static double last_ms;
+
+/* even_frames: light_half works in the frames with an even number and rests in the odd ones (its shaders ask the same counter). What else takes turns goes
+ * into the odd frames: zones 1 and 2, then 1 and 3, instead of one zone in each. Every zone is drawn as often as before. */
+static unsigned frame_no(void) { return *(volatile unsigned *)(base + 0x16f95dc); }
 
 typedef void (*Zone)(BYTE *, int); typedef void (*Self)(BYTE *); typedef void (*Flush)(void *);
 static Zone real_spawn, real_filter, real_filter_fwd, real_draw; static Self real_prepare;
@@ -63,8 +72,8 @@ static void my_spawn(BYTE *sun, int zone) {
     if (zone == 3) {
         float *detail = (float *)(base + 0x164e138); /* r_lod: the game uses 1, the map of the benchmark sets 50 */
         if (on("real_detail") && *detail > 1.f) *detail = 1.f;
-        const float *at = (float *)(base + 0x27c0560), *dir = (float *)(base + 0x27c0570); double t = now_ms(); int level = on("sun_shadow");
-        int plan = *(int *)(base + 0x164f2e0) || level < 1 || level > 2 ? 0 : plans[level][turn++ & 3]; /* r_sun_4vp draws all zones at once: leave it alone */
+        const float *at = (float *)(base + 0x27c0560), *dir = (float *)(base + 0x27c0570); double t = now_ms(); int level = on("sun_shadow"), even = on("even_frames") && level == 2;
+        int plan = *(int *)(base + 0x164f2e0) || level < 1 || level > 2 ? 0 : even ? plans[3][frame_no() & 3] : plans[level][turn++ & 3]; /* r_sun_4vp draws all zones at once: leave it alone */
         if (t - last_ms > 100) memset(good, 0, sizeof good); /* no sun for a while: the sheet may hold anything */
         last_ms = t; resting = 0;
         for (int z = 1; z < 4; z++) {
@@ -435,7 +444,7 @@ static void rtMyTrace(BYTE *self) {
         return;
     }
     int stable = rtStable(self);
-    rt.rest = stable && !rt.missed;
+    rt.rest = stable && !rt.missed && !(on("even_frames") && rt.frame & 1); /* trace in the frames in which the light rests */
     rt.pending = 1;
     if (!rtSpan(rtTrace, self, 1, rt.rest)) rtMismatch();
 }
@@ -459,6 +468,22 @@ static void rtMyProcess(BYTE *self) {
     rt.have = 1; rt.missed = rt.rest;
 }
 /* A call (e8) or jump (e9) to exactly there? */
+/* ---- pace ----
+ * The engine's clock ticks once per frame, whenever the main thread gets there: early after a light frame, late after a heavy one, and everything that moves
+ * jumps by that much. The main thread waits for others later in the frame anyway, so a frame that comes too early spends that time here, before the clock is read. */
+static void (*real_clock)(BYTE *);
+static void my_clock(BYTE *clock) {
+    static double last, usual; static HANDLE timer; double t = now_ms(), d = t - last, until, p = amount("pace");
+    if (p > 0 && p < 100 && usual > 0 && usual < 40 && d < usual && (timer || (timer = CreateWaitableTimerExA(NULL, NULL, 2 /* high resolution */, TIMER_ALL_ACCESS)))) {
+        until = last + usual * p / 100; if (until > t + 4) until = t + 4;
+        while ((d = until - now_ms()) > 0) if (d > .7) { LARGE_INTEGER w; w.QuadPart = -(LONGLONG)((d - .5) * 10000); if (!SetWaitableTimer(timer, &w, 0, NULL, NULL, 0)) break; WaitForSingleObject(timer, 10); } else YieldProcessor();
+        t = now_ms();
+    }
+    d = t - last; last = t;
+    if (d < 100) { if (usual <= 0) usual = d; if (d > usual * 1.5) d = usual * 1.5; usual += (d - usual) / 32; } /* the usual time of a frame, slowly */
+    real_clock(clock);
+}
+
 static int goes(const BYTE *at, BYTE how, const BYTE *to) { INT32 rel; memcpy(&rel, at + 1, 4); return *at == how && at + 5 + rel == to; }
 static void install_probes(void) {
     static const struct { DWORD rva; int len; const char *bytes; void *hook, *real; } h[] = {
@@ -497,6 +522,10 @@ static void install(void) {
     detour("+fog_half", base + 0xe0dc00, "\x48\x8b\xc4\x88\x50\x10", 6, (void *)my_fog, &of_real_fog);
     patch("engine_tsr", base + 0xdce53c, "\x74\x07\xe8", "\xeb\x07\xe8", 3); /* je -> jmp: past DLSS, as when the card has none */
     install_probes();
+#ifndef TENX_LAB
+    if (amount("pace") > 0) /* switched off, the clock stays as the game has it */
+#endif
+    detour("+pace", base + 0x5d6420, "\x48\x89\x5c\x24\x10", 5, (void *)my_clock, &real_clock);
     for (int i = 0; i < 5; i++) if (memcmp(base + hooks[i].at, hooks[i].code, hooks[i].len)) { say("sun_shadow: NOT active, the code is not what was expected"); return; }
     if (memcmp(base + 0x40f315, "\xff\x90\x80\x01\x00\x00", 6)) { say("sun_shadow: NOT active, the code is not what was expected"); return; }
     /* The hooks stay in place ('+') and ask the key once per frame, so that no frame is half old and half new. */

@@ -66,6 +66,10 @@ Alone, seen inside single runs. Every part is a key in `metro-exodus.ini`.
 - `tlas_rest=1`: the ray tracing structures are built every second frame, through the engine's own way out (`raytrace_anim`). +1 to +2%.
 - `grass_hidden=1`: grass behind hills and rocks is left out, asked of the engine's own depth copy. About +1%.
 - `rt_half=1`: the probes of the bounced light every second frame. +1%.
+- `even_frames=1` and `pace=97` (**both off, not proven**): a more even beat, no more fps. `light_half` makes every second frame heavy: with the parts above, the frames left the graphics card about 8% early and 8% late in turns.
+  `even_frames` puts the far shadow zones and the probes into the frames in which the light rests, each as often as before. `pace` lets a frame that comes too early wait before the engine reads its clock. Seen in one start of the game,
+  in the lab, changed every 64 frames over one or two rides: jitter of the finished frames 9.3 to 4.4% (standard deviation against the running average), of the engine's clock 11.9 to about 5% at 98; frame rate the same within 1%. Pictures standing still
+  and flicker in slow motion were no different from two shots of the same side. **No full benchmark was run with them**, no 1% lows are known, and the finished build with these keys on has never been in the game.
 - `engine_tsr=1` (trade): +10%. `fog_half=1` (trade): about +1.5%, nothing while you move.
 
 **Is the picture the same?** Standing still, averaged pictures differ less than two of the same setting do. During the opening ride (about 40 alternating pictures) no trails were seen. In the benchmark:
@@ -116,6 +120,8 @@ economical cores: 2 to 4% slower.
 - Not waiting for the depth of the frame before (`visibility_fetch_sw`, 2.5 ms of waiting): nothing, the wait only moves elsewhere.
 - Fewer workers woken per batch, threads kept awake or pinned to cores, descriptor copies in one call: nothing.
 - An upscaler of our own in one pass: +5 to +7%, but the engine's own is 4% faster than that.
+- `light_clustering::append_dxrt` with an AVX2 search or a tournament tree instead of walking 256 lights: byte for byte the same on 500 recorded frames, 16 edge cases and 256 random ones, and nothing in the game (two rides in the lab).
+- Less processor work to leave more power to the graphics card: the two share one budget (3.6 W more on the processor took 4 W off the card's limit), but the processor drew its 24 W whatever was taken away. Job threads pinned to the economical cores: half the fps.
 - Rewritten screen reflections, weak rays left out: nothing. Water rays without a list: -2%.
 - Sun: things that touch no texel, or lie wholly in the smaller zone, left out: nothing.
 

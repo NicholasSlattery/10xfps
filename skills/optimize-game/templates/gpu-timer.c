@@ -56,8 +56,9 @@ static void hook_object(const char *what, void *obj, const Hook *h, int n, int s
     void **vt = *(void ***)obj; DWORD old; int i = 0;
     EnterCriticalSection(&lock);
     while (i < ntables && tables[i].vt != vt) i++;
-    /* A known table can still be new: after a trial device, games unload Direct3D and it returns at the same address. */
-    if (i < 32 && (i == ntables || vt[h[0].at] != h[0].mine)) {
+    /* A known table can still be new: after a trial device, games unload Direct3D and it returns at the same address, with its own functions in it.
+     * Somebody else's function there means a hook on top of ours: hooking that again would make the two call each other until the stack is full. */
+    if (i < 32 && (i == ntables || (vt[h[0].at] != h[0].mine && same_module(vt[h[0].at], vt)))) {
         if (VirtualProtect(vt, size * sizeof *vt, PAGE_READWRITE, &old)) {
             memcpy(tables[i].orig, vt, size * sizeof *vt);
             for (int k = 0; k < size; k++) if (i == ntables || same_module(vt[k], vt)) tables[i].first[k] = vt[k];

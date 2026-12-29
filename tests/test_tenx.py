@@ -1196,6 +1196,25 @@ static void install(void) { detour("+x", 0, "", 5, table[0].f, 0); }
         (self.tmp / "parts/grass.c").write_text('static void g(void) { (void)on("grass"); }\nstatic void install_grass(void) { g(); }\n')
         self.assertEqual(patch.unused(self.tmp), (["helper", "lost", "other"], ["dead"]))
 
+    def test_an_empty_stand_in_does_not_hide_the_real_function(self):
+        (self.tmp / "parts").mkdir()
+        (self.tmp / "patch.c").write_text("static void install(void) {}\n")
+        (self.tmp / "parts/base.c").write_text('#ifdef TENX_LAB\nstatic void g(void) { (void)on("slow"); }\nstatic void install_base(void) { g(); }\n#else\nstatic void install_base(void) {}\n#endif\n')
+        self.assertEqual(patch.unused(self.tmp), ([], []))
+
+    def test_a_path_is_no_name_for_a_patch(self):
+        (self.tmp / "patch.c").write_text("static void install(void) {}\n")
+        for name in (str(self.tmp), "a/b", "a\\b"):
+            with self.assertRaisesRegex(Fail, "is no name for a patch"):
+                patch.build(name)
+
+    def test_the_unproven_parts_of_the_metro_patch_stay_off(self):
+        a = ready.about("metro-exodus")
+        self.assertFalse({"even_frames", "pace"} & set(a["best"]))
+        text = patch.source({"exe": "metroexodus.exe", "name": "x"}, "metro-exodus")[1]
+        self.assertIn("\neven_frames=0\n", text)
+        self.assertIn("\npace=0\n", text)
+
     def test_the_bundled_patches_have_no_lost_code(self):
         for name, exe in patch.ready().items():
             (self.tmp / "patch.c").write_text(patch.source({"exe": exe, "name": "x"}, name)[0], "utf-8")

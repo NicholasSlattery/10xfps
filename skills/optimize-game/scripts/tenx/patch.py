@@ -253,7 +253,8 @@ def _functions(text: str) -> tuple[dict[str, tuple[int, int]], str]:
         elif depth:
             depth -= 1
             if not depth:
-                if name:
+                was = out.get(name, (0, 0))
+                if name and m.end() - at > was[1] - was[0]:  # there twice, under #ifdef and #else: the longer one is the one that does something
                     out[name] = (at, m.end())
                 start = m.end()
     return out, bare
@@ -293,7 +294,10 @@ def fingerprint(*files: Path) -> str:
 
 def build(folder: str, name: str = "") -> dict:
     """`name`: what it is called in the game, if its folder has another name for now."""
-    folder, name = home() / "patches" / folder, name or folder
+    name = name or folder
+    if not re.fullmatch(r"[\w.-]+", name):  # it becomes the name of the ini and the log: with a path in it the patch never finds its keys, and measures as "does nothing"
+        raise Fail(f"{name!r} is no name for a patch. Give the name of its folder in {home() / 'patches'}, not a path.")
+    folder = home() / "patches" / folder
     if not (folder / "patch.c").is_file():
         raise Fail(f"No patch called {name!r}. Start one with `fps patch new`.")
     proxy, bits = (folder / "target.txt").read_text("utf-8").split()
