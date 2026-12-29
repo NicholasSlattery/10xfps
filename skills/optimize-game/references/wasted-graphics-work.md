@@ -22,6 +22,8 @@ thing is not always one place**: here it was the same careless habit in 80 shade
 
 What gave nothing there, so do not start with it: copying a target only on demand, starting threads without a barrier, a flag for the driver's own threads, moving threads to efficiency cores, a more exact timer.
 
+**The benchmark was kinder than the game.** In real play the finished patch gave +10 to +29%, depending on the view, and +14% on a walk: fewer shadowed lights in view, and settings from the menu, not forced ones. Measure both, and say the smaller one first.
+
 ## In which order
 
 1. `fps price "<game>" --gpu --detail`. Full-screen effects all draw into pictures of one size; without `--detail` they are one line.

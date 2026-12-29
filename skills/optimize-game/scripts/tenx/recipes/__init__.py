@@ -3,7 +3,10 @@ A changed shader is a changed copy of the game's code, so it is never shipped an
 
 A recipe is a module with KEY (its key in the patch's ini), HASHES (the game's shaders it knows), ROLES
 (which step of the frame each one is, in order; the same step at other settings has the same number) and make(folder of originals, work folder), which
-makes those that are there. A set is only used while the game uses every step of it."""
+makes those that are there. A set is only used while the game uses every step of it.
+
+Do the shaders lie readable in the game's files? Then nobody has to start the game first: KEYS (all keys that need them), from_game(exe) -> what was made
+(nothing = this version does not have them) and write(folder of the patch, what was made). Direct3D 11: alien_shaders.py."""
 from __future__ import annotations
 
 import re

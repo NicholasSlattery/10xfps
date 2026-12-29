@@ -218,6 +218,8 @@ Addresses belong to one version, and games get updates. `python tools/make_place
 functions around it, without a byte of the game's code. `fps install` looks them up in the user's own exe. All found: it builds the patch for that version and says that nobody ran it there yet. One function changed by an update: it refuses.
 Name in a comment (`0x…`) every function whose layout your code relies on, then it is checked as well. Compare calls by where they go, not by their bytes. Changed shaders contain the game's own code, so they are never shipped: write a recipe
 (`scripts/tenx/recipes/`) that makes them from the user's own copy of the game, with only your own lines in it. `metro-exodus.c` and `metro_light.py` are the example.
+No fixed addresses in it (shaders known by hash, pictures by format, the few places looked at byte by byte before they are used)? Then leave `build:` out and it needs no places file. Do the game's shaders lie readable in its files
+(search them for `DXBC`)? Then the recipe can make all of them at once, for levels nobody has visited as well, and one round is enough: `alien-isolation.c` and `alien_shaders.py`.
 
 ## 4. Prove it is right, not just fast
 - Run the original and your version side by side on the same input and compare the results. Then break your version on

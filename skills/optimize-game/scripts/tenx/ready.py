@@ -74,7 +74,7 @@ def _hash(p: Path) -> str:
 
 
 def install(scan: dict, name: str | None = None) -> dict:
-    """Build it on this PC and put it into the game. With a recipe this takes two rounds: the first start of the game hands over its shaders."""
+    """Build it on this PC and put it into the game. With a recipe this takes two rounds, unless it can read the game's files: the first start of the game hands over its shaders."""
     patch.allowed(scan)
     there = fits(scan["exe"])
     a = next((x for x in there if name in (None, x["name"])), None)
@@ -93,7 +93,7 @@ def install(scan: dict, name: str | None = None) -> dict:
     where = home() / "patches" / a["name"]
     if where.exists() and not (where / "made-by-install").is_file():
         raise Fail(f"{where} is work of your own with the same name. Move it first.")
-    recipe, code = _shaders(a)
+    recipe, code = _shaders(a, exe)
     new = where.with_name(a["name"] + ".new")  # built first: if anything goes wrong, what is installed stays installed
     shutil.rmtree(new, ignore_errors=True)
     try:
@@ -106,6 +106,7 @@ def install(scan: dict, name: str | None = None) -> dict:
     for p in where.iterdir() if where.is_dir() else ():
         if p.is_file():
             p.unlink()
+    shutil.rmtree(where / "parts", ignore_errors=True)
     where.mkdir(exist_ok=True)
     for p in new.iterdir():
         shutil.move(str(p), where / p.name)
@@ -117,12 +118,19 @@ def install(scan: dict, name: str | None = None) -> dict:
     except Fail as e:
         changes.undo(m["id"], force=True)
         raise Fail(f"{e} Everything was taken out of the game again.") from e
-    return {**a, "id": m["id"], "values": values, "folder": str(where), "log": str(exe.parent / f"{a['name']}.log"), "missing": recipe.KEY if recipe and not code else "", "version": fit, "unseen": len(set(recipe.HASHES) - set(code)) if code else 0}
+    return {**a, "id": m["id"], "values": values, "folder": str(where), "log": str(exe.parent / f"{a['name']}.log"), "missing": ", ".join(_keys(recipe)) if not code else "", "now": hasattr(recipe, "from_game"), "version": fit, "unseen": len(set(recipe.HASHES) - set(code)) if isinstance(code, dict) else 0}
 
 
-def _shaders(a: dict) -> tuple:
+def _keys(recipe) -> tuple:
+    """The keys that do nothing without the recipe's shaders."""
+    return getattr(recipe, "KEYS", (recipe.KEY,)) if recipe else ()
+
+
+def _shaders(a: dict, exe: Path) -> tuple:
     """The recipe, and what it makes from the game's own shaders if they are on this PC already."""
     recipe, where = importlib.import_module(f"tenx.recipes.{a['recipe']}") if a["recipe"] else None, home() / "patches" / a["name"]
+    if hasattr(recipe, "from_game"):
+        return recipe, recipe.from_game(exe) or None
     if not recipe or not _originals(where / "originals", recipe.ROLES):
         return recipe, None
     try:
@@ -132,7 +140,7 @@ def _shaders(a: dict) -> tuple:
 
 
 def _build(scan: dict, a: dict, new: Path, mine: list[dict], recipe, code: dict | None, save: Path | None) -> tuple[dict, dict]:
-    exe, key = Path(scan["exe"]), recipe.KEY if recipe else ""
+    exe, keys = Path(scan["exe"]), _keys(recipe)
     new.mkdir(parents=True)
     text, ini = patch.source(scan, a["name"])
     if t := places.table(_code(a)):
@@ -142,12 +150,15 @@ def _build(scan: dict, a: dict, new: Path, mine: list[dict], recipe, code: dict 
     patch.forward(new, _place(scan, mine), pe.parse(exe)["bits"])
     (new / "patch.c").write_text(text, "utf-8")
     shutil.copyfile(patch.TEMPLATES / "tenx.h", new / "tenx.h")
-    values = {k: v for k, v in a["best"].items() if code or k != key}
-    values.update({k: v for k, v in _chosen(exe.parent / f"{a['name']}.ini", mine).items() if k in values and (k != key or v != "0")})
+    values = {k: v for k, v in a["best"].items() if code or k not in keys}
+    values.update({k: v for k, v in _chosen(exe.parent / f"{a['name']}.ini", mine).items() if k in values and (k not in keys or v != "0" or hasattr(recipe, "from_game"))})
     for k, v in values.items():
         ini = re.sub(rf"(?m)^{k}=.*$", f"{k}={v}", ini)
-    if recipe and (code or save):
-        there = [(key, h, (code or {}).get(h)) for h in recipe.HASHES if save or h in code]
+    if hasattr(recipe, "from_game"):
+        if code:
+            recipe.write(new, code)
+    elif recipe and (code or save):
+        there = [(recipe.KEY, h, (code or {}).get(h)) for h in recipe.HASHES if save or h in code]
         patch.write_shaders(new, there, recipe.ROLES)
         ini += f"[shaders]\nsave={patch.plain(save)}\n" if any(not b for *_, b in there) else ""  # those of other settings are saved when the game shows them
     patch.write_ini(new / f"{a['name']}.ini", ini)
@@ -183,7 +194,7 @@ def pack(scan: dict, device: dict, name: str | None = None) -> dict:
     if a["build"] and version(a, scan["exe"]) not in ("same", "moved"):
         raise _refuse(scan, a)
     mine = [m for m in changes.history() if m["game"] == scan["name"] and not m["undone"] and m["name"] == a["name"]]
-    recipe, code = _shaders(a)
+    recipe, code = _shaders(a, Path(scan["exe"]))
     new, out = home() / "patches" / f"{a['name']}.pack", home() / "packs" / f"{a['name']}-{device['id']}.zip"
     shutil.rmtree(new, ignore_errors=True)
     out.parent.mkdir(exist_ok=True)
@@ -204,7 +215,7 @@ def pack(scan: dict, device: dict, name: str | None = None) -> dict:
             z.writestr("READ-ME.txt", text)
     finally:
         shutil.rmtree(new, ignore_errors=True)
-    return {"zip": str(out), "name": a["name"], "values": values, "text": text, "without": recipe.KEY if recipe and not code else ""}
+    return {"zip": str(out), "name": a["name"], "values": values, "text": text, "without": ", ".join(_keys(recipe)) if not code else ""}
 
 
 def _chosen(ini: Path, mine: list[dict]) -> dict:
