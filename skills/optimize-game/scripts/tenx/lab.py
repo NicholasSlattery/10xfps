@@ -14,7 +14,7 @@ import statistics as st
 import time
 from pathlib import Path
 
-from . import Fail, bench, caps, changes, gpu, home, patch, win
+from . import Fail, bench, caps, changes, gpu, home, patch, sensors, win
 
 CURES = {"reuse": "keep last frame's result and refresh parts of it in turns", "half-rate": "every second frame, or half the resolution",
          "skip-hidden": "leave out what is off screen, covered, tiny or far", "cache": "work it out once, until its input changes",
@@ -25,6 +25,7 @@ BOLD = ("replace", "parallel")  # not a trim: the step is done in another way. U
 EARLY, SURE, FLOOR = 5.0, 3.0, 0.005  # when to stop early, when to believe it, and what no flip can tell from nothing
 SAME_PLACE = 0.8  # win.alike: 53 real pictures of one game gave 0.9 to 1.0 for the same spot, and mostly under 0.75 for another
 DRIFT = 0.2  # side A this far from what the last tests here had: something else changed, not your key
+NO_TIMER = "Leaving out graphics steps and swapping shaders needs the graphics timer in the lab: Direct3D 12 (64-bit) or Direct3D 11. If the game can use one of them: `fps lab off`, then `fps lab new --timer d3d11`."
 KEYS = r'(?:on|amount|detour|patch|setting)\("([^"+]+)"'
 
 
@@ -66,7 +67,12 @@ def active(game: str) -> dict | None:
 
 # --- making it -------------------------------------------------------------------------------------------------------
 
-def _loader(where: Path, scan: dict, proxy: str, bits: int, timer: bool, behind: bool = True) -> Path:
+def _timer(s: dict) -> str:
+    """The graphics timer in this lab: d3d12, d3d11 or none. Labs from before 0.12 only say True, which was Direct3D 12."""
+    return "d3d12" if s.get("timer") is True else s.get("timer") or ""
+
+
+def _loader(where: Path, scan: dict, proxy: str, bits: int, timer: str, behind: bool = True) -> Path:
     """Everything in `where` that the loader needs, built. Returns its DLL."""
     where.mkdir(parents=True, exist_ok=True)
     patch.forward(where, proxy, bits)
@@ -74,16 +80,15 @@ def _loader(where: Path, scan: dict, proxy: str, bits: int, timer: bool, behind:
         shutil.copyfile(patch.TEMPLATES / x, where / x)
     text = (patch.TEMPLATES / "lab.c").read_text("utf-8").replace("@GAME@", scan["name"]).replace("@PROXY@", proxy)
     (where / "lab.c").write_text(text, "utf-8")
-    if timer:
-        (where / "gpu-timer.c").write_text(patch.timer_source(scan, proxy, "tenx-lab"), "utf-8")
+    extra = patch.timer_files(where, scan, proxy, "tenx-lab", timer) if timer else []
     patch.write_ini(where / "loader.ini", patch.timer_ini(where))
     patch.write_ini(where / "tenx-lab.ini", f"; the 10xfps lab. Everything else is in this folder:\n[lab]\nfolder={patch.plain(where)}\n; 1 = keep the game at full speed while another window is in front\nbehind={int(behind)}\n")
-    b = patch.fingerprint(where / "lab.c", where / "tenx.h", where / "behind.h", where / "gpu-timer.c")
-    more = {"TENX_TIMER": ""} if timer else {}
+    b = patch.fingerprint(where / "lab.c", where / "tenx.h", where / "behind.h", *extra)
+    more = {"TENX_TIMER": "", **({"TENX_TIMER11": ""} if timer == "d3d11" else {})} if timer else {}
     return patch.cl(where, "lab.c", f"{proxy}.dll", bits, {"TENX_NAME": '"tenx-lab"', "TENX_BUILD": f'"{b}"', "TENX_LAB": "", **more})
 
 
-def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finished: str | None = None, behind: bool = True) -> dict:
+def new(scan: dict, proxy: str | None = None, timer: str | bool | None = None, finished: str | None = None, behind: bool = True) -> dict:
     patch.allowed(scan)
     game, where = scan["name"], folder(scan["name"])
     if active(game):
@@ -93,7 +98,10 @@ def new(scan: dict, proxy: str | None = None, timer: bool | None = None, finishe
     text, ini = patch.source(scan, finished)
     proxy, bits = patch.stand_in(scan, proxy)
     if timer is None:
-        timer = bits == 64 and "d3d12" in [*scan.get("apis", []), *scan.get("apis_possible", [])]
+        timer = patch.timer_for(scan, bits)
+    timer = _timer({"timer": timer})
+    if timer == "d3d12" and bits != 64:
+        raise Fail("The Direct3D 12 timer is for 64-bit games.")
     dll = _loader(where, scan, proxy, bits, timer, behind)
     mine = where / "patch.c"
     kept = mine.is_file() and not finished
@@ -259,7 +267,7 @@ def wishes(where: Path, flips=(), mem=(), code=(), skip=(), shaders=()) -> tuple
         raise Fail("At most 8 steps can be left out at once.")
     mine = sorted(p.stem for p in (where / "replace").glob("*.cso"))
     shaders = list(dict.fromkeys(h for x in shaders for h in (mine if x == "all" else x.split(",")) if h))
-    out += ["s " + re.sub(r"^(draw into|compute) ", "", x).replace(" ", "") for x in skip] + [f"r {x}" for x in shaders]
+    out += ["s " + re.sub(r"^(draw into|draw|compute) ", "", x).replace(" ", "") for x in skip] + [f"r {x}" for x in shaders]
     if not out:
         raise Fail("Nothing to flip: give --flip key, --mem, --code, --skip or --shader.")
     if sides > 6:
@@ -314,7 +322,7 @@ def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str
     s, where = state(game), folder(game)
     connect(s, where)
     if (wish.get("skip") or wish.get("shaders")) and not s["timer"]:
-        raise Fail("Leaving out graphics steps and swapping shaders works in Direct3D 12 games only.")
+        raise Fail(NO_TIMER)
     items, sides, keys = wishes(where, **wish)
     focus = focus and not _ready_to_test(s, where)
     dll, b = build(where, s["bits"]) if keys or s["set"] else (None, "none")
@@ -409,7 +417,8 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
     dog.sleep(2)
     push(where, number, items, dll, s["set"], hold=side, record=number)
     try:
-        dog.sleep(seconds)
+        with sensors.Watch() as load:
+            dog.sleep(seconds)
     finally:
         push(where, 0, [], dll, s["set"])
     _wait(where, dog, lambda _: True if csv.is_file() and csv.read_text("utf-8", "replace").rstrip().endswith("// complete") else None, 8, "The lab did not finish the recording.")
@@ -419,7 +428,7 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
             frames += [float(x) for x in csv.read_text("utf-8").splitlines() if x[:1].isdigit()]
     finally:
         csv.unlink(missing_ok=True)
-    if s["timer"]:
+    if _timer(s) == "d3d12":  # a Direct3D 11 step also counts the moments in which the card waits for the processor
         try:
             g = gpu.read(str(where / "gpu-steps.txt"), trial=number)["sides"][0]
             m["gpu_busy"] = round(min(1.0, g["graphics_ms"] * m["avg_fps"] / 1000), 2)
@@ -428,7 +437,7 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
             m["limit"] = "cap-or-wait" if m["cap"] else "gpu" if m["gpu_busy"] >= 0.9 else "unknown"
         except (Fail, IndexError):
             pass
-    m["trial"] = number
+    m["trial"], m["load"] = number, load.summary()
     return m
 
 
@@ -548,7 +557,7 @@ def prove(game: str, name: str, runs: int, seconds: float, installed: list[str],
     if wish.get("skip") or wish.get("code"):
         raise Fail("Leaving work out is a question (`lab try`), not a cure: nobody can play like that, so there is nothing to prove. Write the cure in patch.c.")
     if wish.get("shaders") and not s["timer"]:
-        raise Fail("Swapping shaders works in Direct3D 12 games only.")
+        raise Fail(NO_TIMER)
     dll, b = build(where, s["bits"]) if keys or s["set"] else (None, "none")
     labels = (f"{name}-off", f"{name}-on")
     if any((bench.runs_dir(game) / f"{x}.json").is_file() for x in labels):
@@ -719,7 +728,7 @@ def waiting(game: str) -> list[dict]:
 
 
 def _plain(x: str) -> str:
-    return re.sub(r"^(draw into|compute) ", "", x).replace(" ", "").lower()
+    return re.sub(r"^(draw into|draw|compute) ", "", x).replace(" ", "").lower()
 
 
 def add(game: str, what: str, step: str = "", cure: str = "", free: bool = False, worth: float | None = None, price: float | None = None, by: str = "", risky: bool = False, seconds: float = 20, **wish) -> dict:
@@ -829,7 +838,7 @@ def to_patch(scan: dict, name: str, values: dict, shaders: list[str] = ()) -> di
         if missing := [h for h in hashes if not (where / "replace" / f"{h}.cso").is_file()]:
             shutil.rmtree(out)
             raise Fail(f"No {', '.join(missing)}.cso in {where / 'replace'}.")
-        patch.write_shaders(out, [("shaders", h, (where / "replace" / f"{h}.cso").read_bytes()) for h in hashes])
+        patch.write_shaders(out, [("shaders", h, (where / "replace" / f"{h}.cso").read_bytes()) for h in hashes], api=_timer(s) or "d3d12")
         values, keys = {**values, "shaders": 1}, [*keys, "shaders"]
     patch.write_ini(out / f"{name}.ini", "; 0 = off\n[patches]\n" + "".join(f"{k}={values.get(k, 0)}\n" for k in keys))
     try:
@@ -883,8 +892,77 @@ def _export(exe: Path, name: str) -> int:
     return next(a for a, x in m.exports() if x == name)
 
 
-def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str = "hw") -> dict:
-    """The lab on pretend games whose answers are known. A tool that has not passed this does not go near a real game."""
+PICTURE = "float4 main(float4 p:SV_Position):SV_Target{float a=0; for(int k=0;k<20;k++) a+=sin(p.x*0.01+k)*cos(p.y*0.02+k); return float4(frac(a),p.x/320,p.y/200,1)%s;}\n"
+
+
+def _selftest11(game, go, expect, notes: list, procs: list, card: str) -> None:
+    """Direct3D 11: prices, steps left out, changed shaders, several ideas in turns, the comparison of a shader's output, and a finished patch."""
+    import subprocess
+    from . import ride, shader
+    name, exe, start = game("gpu11", "tenxgpu11.exe", "d3d11", ("user32.lib", "winmm.lib", "d3d11.lib", "dxguid.lib", "d3dcompiler.lib"), [card, "0"], "d3d11")
+    if not start():
+        notes.append("The Direct3D 11 test program does not start on this PC: that graphics timer was not tested.")
+        return
+    where, own = folder(name), f"selftest-{os.getpid()}"
+    steps = gpu.read(str(where / "gpu-steps.txt"), detail=True)["steps"]
+    work, draws = ([x for x in steps if x["step"].startswith(k)] for k in ("compute", "draw"))
+    expect("Direct3D 11: every graphics step has its price", len(work) == 2 and len(draws) == 2 and work[0]["ms"][0] > 2 * work[1]["ms"][0], [x["ms"][0] for x in work + draws])
+    dear = work[0]["step"].rsplit(":", 1)[-1]
+    t = go(name, "a step that is not there", skip=["1234x567"])
+    expect("Direct3D 11: a step that does not exist is noticed", t["verdict"] == "never run", t["verdict"])
+    t = go(name, "the dear step left out", skip=[work[0]["step"]])
+    expect("Direct3D 11: a step is left out", t["free"] and t["verdict"] == "faster", f"{t['gain']:+.0%}")
+    (where / "mine.hlsl").write_text("RWByteAddressBuffer o:register(u0);\n[numthreads(64,1,1)] void main(uint i:SV_DispatchThreadID){o.Store(i*4,i);}\n", "utf-8")
+    shader.build(where / "mine.hlsl", dear, "cs_5_0", where / "replace")
+    t = go(name, "the dear shader rewritten", shaders=[dear])
+    expect("Direct3D 11: a rewritten shader is swapped into the running game", not t["free"] and t["verdict"] == "faster", f"{t['gain']:+.0%}")
+    r = ride.ride(name, [f"left out: skip:{dear}", f"rewritten: shader:{dear}", "not there: skip:1234x567"], 12, 3, focus=False)
+    said = [x["verdict"] for x in r["ideas"]]
+    expect("several ideas in turns, each with its own verdict", said == ["faster", "faster", "never run"] and len(r["parts"]) == 3, said)
+    try:
+        r = {x["what"]: x for x in ride.watts(name, 4, 3, False, shaders=[dear])["rows"]}
+        expect("watts are compared in turns", r["fps"]["change"] > 0.2 and len(r) >= 3, ", ".join(f"{x['off']:g} -> {x['on']:g} {k}" for k, x in r.items()))
+    except Fail as e:
+        if "does not say how much power" not in str(e):
+            raise
+        notes.append("This PC does not tell its watts: `lab watts` was not tested, and does not work here.")
+    said = {}
+    for x in draws:
+        h = x["step"].rsplit(":", 1)[-1]
+        (where / "mine.hlsl").write_text(PICTURE % "+0.01", "utf-8")
+        shader.build(where / "mine.hlsl", h, "ps_5_0", where / "replace")
+        said[ride.same(name, h, 4, 10, False)["verdict"]] = h
+    expect("a shader that draws something else is noticed, and so is a draw that changes nothing", set(said) == {"different", "nothing drawn"}, list(said))
+    if h := said.get("different"):
+        (where / "mine.hlsl").write_text(PICTURE % "", "utf-8")
+        shader.build(where / "mine.hlsl", h, "ps_5_0", where / "replace")
+        r = ride.same(name, h, 4, 10, False)
+        expect("a shader that draws the same is called identical", r["verdict"] == "identical", r["verdict"])
+    r = ride.same(name, dear, 4, 10, False)
+    expect("a compute shader's output is compared too", r["verdict"] == "different", r["verdict"])
+    time.sleep(4)
+    rest = gpu.read(str(where / "gpu-steps.txt"))
+    expect("Direct3D 11: after the experiments the price list goes on", len(rest["steps"]) > 2 and procs[-1].poll() is None, f"{len(rest['steps'])} steps")
+    procs[-1].kill()
+    procs[-1].wait()
+    scanned = {"name": name, "exe": str(exe), "path": str(exe.parent), "anticheat": [], "apis": ["d3d11"]}
+    built = to_patch(scanned, own, {}, [dear])
+    off(name)
+    m = changes.apply(scanned, own, [built["dll"], built["ini"]], [], leaves=[f"{own}.log"])
+    procs.append(subprocess.Popen([str(exe), card, "0"], cwd=exe.parent, stdout=subprocess.DEVNULL))
+    time.sleep(24)
+    log = exe.parent / f"{own}.log"
+    said = log.read_text("utf-8", "replace") if log.is_file() else "no log"
+    expect("Direct3D 11: a finished patch brings its changed shader along", procs[-1].poll() is None and "shader 1 of 1 in place" in said and "not used yet: none" in said, said.strip().splitlines()[-1])
+    procs[-1].kill()
+    procs[-1].wait()
+    changes.undo(m["id"], force=True)
+    shutil.rmtree(home() / "patches" / own, ignore_errors=True)
+
+
+def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str = "hw", only: str = "") -> dict:
+    """The lab on pretend games whose answers are known. A tool that has not passed this does not go near a real game. `only`: code, d3d11 or d3d12,
+    while working on that part; it does not count as passed then."""
     import subprocess
     root = home() / "lab" / f"selftest-{os.getpid()}"
     shutil.rmtree(root, ignore_errors=True)
@@ -915,9 +993,12 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
     def go(name, what, **k):
         return attempt(name, what, seconds=12, focus=False, **k)
     try:
-        tell("Building two pretend games, then trying the lab on them. About a minute; small windows will show up.")
-        name, exe, start = game("frames", "tenxtoy.exe", api, ("user32.lib", "gdi32.lib", "winmm.lib"), [api, "120"], False)
-        if start():
+        tell("Building pretend games, then trying the lab on them. About five minutes; small windows will show up.")
+        if only in ("", "code"):
+            name, exe, start = game("frames", "tenxtoy.exe", api, ("user32.lib", "gdi32.lib", "winmm.lib"), [api, "120"], False)
+        if only not in ("", "code"):
+            pass
+        elif start():
             src = folder(name) / "patch.c"
             t = go(name, "every second frame", flips=["half"])
             expect("a patch goes into the running game, and its gain is seen", t["verdict"] == "faster" and t["gain"] > 0.3, f"{t['gain']:+.0%}")
@@ -955,7 +1036,9 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
             time.sleep(12)
             rate = status(name)["fps"] or 0
             expect("a game that stops behind other windows keeps running", rate > 60, f"{rate:.0f} fps, 10 without help")
-        if bits == 64:
+        if only in ("", "d3d11"):
+            _selftest11(game, go, expect, notes, procs, card)
+        if bits == 64 and only in ("", "d3d12"):
             name, exe, start = game("gpu", "tenxgpu.exe", "d3d12", ("user32.lib", "winmm.lib", "d3dcompiler.lib", "dxguid.lib"), [card, "0"], True)
             if start():
                 where = folder(name)
@@ -1029,6 +1112,6 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
         shutil.rmtree(root, ignore_errors=True)
         shutil.rmtree(home() / "patches" / f"selftest-{os.getpid()}", ignore_errors=True)
     ok = bool(done) and all(x["ok"] for x in done)
-    if ok:
+    if ok and not only:
         (home() / "lab" / "selftest.json").write_text(json.dumps({"of": _print(), "at": time.strftime("%Y-%m-%d %H:%M")}), "utf-8")
     return {"ok": ok, "tests": done, "notes": notes}

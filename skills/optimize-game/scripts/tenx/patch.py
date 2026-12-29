@@ -17,6 +17,7 @@ from .profile import Module
 # DLLs that programs find in their own folder first, and that are small and simple enough to stand in for.
 PROXIES = ("version", "winmm", "dinput8", "xinput1_4", "xinput1_3", "xinput9_1_0", "dsound", "dbghelp", "winhttp", "wininet", "d3d9", "dxgi")
 TEMPLATES = SKILL_DIR / "templates"
+ELEVEN = "/* Direct3D 11 */"  # first line of a shaders.inc
 NO_NAMES = "static const char *name_of(void *pso) { (void)pso; return NULL; }\nstatic void names_install(HMODULE game) { (void)game; }\n"
 
 
@@ -85,11 +86,31 @@ def source(scan: dict, finished: str | None = None) -> tuple[str, str]:
     return text, ini
 
 
-def timer_source(scan: dict, proxy: str, name: str) -> str:
-    """The stopwatch for every graphics step (Direct3D 12). For some games there is a file that knows the engine's own names."""
+TIMERS = {"d3d12": ("gpu-timer.c", "hooks.h"), "d3d11": ("gpu-timer11.c", "hooks.h", "doors11.h")}
+
+
+def timer_for(scan: dict, bits: int) -> str:
+    """Which stopwatch for graphics steps fits this game: d3d12 (64-bit only), d3d11, or none."""
+    sure, maybe = scan.get("apis", []), scan.get("apis_possible", [])
+    if bits == 64 and "d3d12" in [*sure, *maybe]:
+        return "d3d12"
+    return "d3d11" if "d3d11" in sure or ("d3d11" in maybe and "d3d9" not in sure) else ""
+
+
+def timer_files(where: Path, scan: dict, proxy: str, name: str, api: str) -> list[Path]:
+    """The stopwatch's source files, put into `where`. The first one is the program."""
+    first, *more = TIMERS[api]
+    (where / first).write_text(timer_source(scan, proxy, name, api), "utf-8")
+    for x in more:
+        shutil.copyfile(TEMPLATES / x, where / x)
+    return [where / first, *(where / x for x in more)]
+
+
+def timer_source(scan: dict, proxy: str, name: str, api: str = "d3d12") -> str:
+    """The stopwatch for every graphics step. For some games there is a file that knows the engine's own names."""
     exe = Path(scan["exe"]).name.lower()
     names = next((t for p in (TEMPLATES / "gpu-names").glob("*.c") if f"exe: {exe}" in (t := p.read_text("utf-8"))), NO_NAMES)
-    t = (TEMPLATES / "gpu-timer.c").read_text("utf-8").replace("@NAMES@", names)
+    t = (TEMPLATES / TIMERS[api][0]).read_text("utf-8").replace("@NAMES@", names)
     for k, v in (("@GAME@", scan["name"]), ("@PROXY@", proxy), ("@NAME@", name)):
         t = t.replace(k, v)
     return t
@@ -131,7 +152,11 @@ def new(scan: dict, name: str, proxy: str | None = None, finished: str | None = 
     folder.mkdir(parents=True)
     forward(folder, proxy, bits)
     if gpu:
-        text = timer_source(scan, proxy, name)
+        if timer_for(scan, bits) == "d3d11":
+            raise Fail("For Direct3D 11 the graphics timer is part of the lab: fps lab new \"" + scan["name"] + "\"")
+        timer_files(folder, scan, proxy, name, "d3d12")
+        text = (folder / "gpu-timer.c").read_text("utf-8")
+        (folder / "gpu-timer.c").unlink()
         ini = timer_ini(home() / "gpu" / name) + ("[flip]\n; compare values in memory inside one run: every=32 and 1=<address in the exe, hex> <f or i> "
                                                   "<value A> <value B>\nevery=0\n")
     shutil.copyfile(TEMPLATES / "tenx.h", folder / "tenx.h")
@@ -227,16 +252,24 @@ def compile_patch(folder: Path, out: str, bits: int, defines: dict) -> Path:
                                   + "static void install_parts(void) { " + " ".join(f"install_{p.stem}();" for p in parts) + " }\n", "utf-8")
         defines["TENX_PARTS"] = ""
     if (folder / "shaders.inc").is_file() and "TENX_LAB" not in defines:
-        shutil.copyfile(TEMPLATES / "shaders.h", folder / "shaders.h")
         defines["TENX_SHADERS"] = ""
+        old = (folder / "shaders.inc").read_text("utf-8").startswith(ELEVEN)
+        for x in ("shaders11.h", "hooks.h", "doors11.h") if old else ("shaders.h",):
+            shutil.copyfile(TEMPLATES / x, folder / x)
+        if old:
+            defines["TENX_SHADERS11"] = ""
     return cl(folder, src, out, bits, defines)
 
 
-def write_shaders(folder: Path, entries: list[tuple], roles: dict[str, int] | None = None) -> None:
-    """shaders.inc for templates/shaders.h: (key, hash of the game's shader, our version). None instead of a version: only save the original.
+def write_shaders(folder: Path, entries: list[tuple], roles: dict[str, int] | None = None, api: str = "d3d12") -> None:
+    """shaders.inc for templates/shaders.h or, in Direct3D 11, shaders11.h: (key, hash of the game's shader, our version). None instead of a version: only save the original.
     roles: {hash: number}, for shaders that only work together. Two with the same number are the same step at different settings."""
     L = [f"static const BYTE sx_{h}[{len(b)}] = {{{','.join(map(str, b))}}};" for _, h, b in entries if b]
     L.append("static const Changed changed[] = {" + ", ".join(f'{{"{k}", 0x{h}ull, ' + (f"sx_{h}, sizeof sx_{h}" if b else "NULL, 0") + f", {(roles or {}).get(h, -1)}}}" for k, h, b in entries) + "};")
+    if api == "d3d11":
+        if roles:
+            raise Fail("Shaders that only work together (roles) are for Direct3D 12.")
+        L.insert(0, ELEVEN)
     (folder / "shaders.inc").write_text("\n".join(L) + "\n", "utf-8")
 
 

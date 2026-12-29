@@ -29,66 +29,13 @@ static double now_s(void) {
     return (double)(t.QuadPart - t0.QuadPart) / f.QuadPart;
 }
 
-/* ---- hooks ---- */
-
-/* COM objects share a table of functions per class. Several classes can exist, so the originals are kept per table. */
-typedef struct { void **vt; void *orig[96], *first[96]; } Table; /* first: as it was before anybody hooked on top of us */
-static Table tables[32];
-static volatile LONG ntables;
-static CRITICAL_SECTION lock;
-
-static void **orig(void *obj) {
-    void **vt = *(void ***)obj;
-    for (int i = 0; i < ntables; i++) if (tables[i].vt == vt) return tables[i].orig;
-    return vt;
-}
-static void **first(void *obj) {
-    void **vt = *(void ***)obj;
-    for (int i = 0; i < ntables; i++) if (tables[i].vt == vt) return tables[i].first;
-    return vt;
-}
-static int same_module(void *a, void *b) {
-    HMODULE x = NULL, y = NULL; DWORD f = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
-    return GetModuleHandleExA(f, (LPCSTR)a, &x) && GetModuleHandleExA(f, (LPCSTR)b, &y) && x == y;
-}
-typedef struct { int at; void *mine; } Hook;
-static void hook_object(const char *what, void *obj, const Hook *h, int n, int size) {
-    void **vt = *(void ***)obj; DWORD old; int i = 0;
-    EnterCriticalSection(&lock);
-    while (i < ntables && tables[i].vt != vt) i++;
-    /* A known table can still be new: after a trial device, games unload Direct3D and it returns at the same address, with its own functions in it.
-     * Somebody else's function there means a hook on top of ours: hooking that again would make the two call each other until the stack is full. */
-    if (i < 32 && (i == ntables || (vt[h[0].at] != h[0].mine && same_module(vt[h[0].at], vt)))) {
-        if (VirtualProtect(vt, size * sizeof *vt, PAGE_READWRITE, &old)) {
-            memcpy(tables[i].orig, vt, size * sizeof *vt);
-            for (int k = 0; k < size; k++) if (i == ntables || same_module(vt[k], vt)) tables[i].first[k] = vt[k];
-            tables[i].vt = vt;
-            if (i == ntables) InterlockedIncrement(&ntables);
-            for (int k = 0; k < n; k++) if (h[k].at < size) vt[h[k].at] = h[k].mine;
-            VirtualProtect(vt, size * sizeof *vt, old, &old);
-            say("%s: listening (%d functions)", what, size);
-        } else say("%s: NOT listening", what);
-    }
-    LeaveCriticalSection(&lock);
-}
-#define SLOT(T, F) ((int)(offsetof(T##Vtbl, F) / sizeof(void *)))
-#define REAL(T, F, obj) ((T##Vtbl *)orig(obj))->F
+#include "hooks.h"
 typedef ID3D12GraphicsCommandList6 GCL;
 typedef ID3D12GraphicsCommandList6Vtbl GCLVtbl;
 
 /* ---- what is known about pipelines, render targets and lists ---- */
 
-static unsigned spot(uintptr_t p, unsigned n) { return (unsigned)((p >> 4) * 2654435761u >> 3) % n; }
-#define TABLE_AT(NAME, TYPE, ARRAY, N, FIELD, KEYTYPE)                                         \
-    static TYPE *NAME(KEYTYPE p, int make) {                                                   \
-        unsigned i = spot((uintptr_t)p, N);                                                    \
-        for (int k = 0; k < N && p; k++, i = (i + 1) % N) {                                    \
-            if (ARRAY[i].FIELD == p) return &ARRAY[i];                                         \
-            if (!ARRAY[i].FIELD) { if (!make) return NULL; ARRAY[i].FIELD = p; return &ARRAY[i]; } \
-        }                                                                                      \
-        return NULL;                                                                           \
-    }
-typedef struct { void *pso; int compute; uint64_t cs, vs, ps; char from[24]; int asked, skip, stream; void *desc, *swapped; } Pso;
+typedef struct { void *pso; int compute; uint64_t cs, vs, ps; char from[24]; int asked, skip, stream; void *desc, *swapped; unsigned bits; } Pso;
 static Pso psos[65536];
 TABLE_AT(pso_at, Pso, psos, 65536, pso, void *)
 typedef struct { SIZE_T at; int w, h, fmt; } View;
@@ -157,7 +104,7 @@ static void stamp(void *l, Rec *r) { REAL(GCL, EndQuery, l)((GCL *)l, heap, D3D1
 /* ---- "what if this step were free?": steps the lab leaves out on one side ----
  * A step is named by its shader's hash, by a part of its name, or by the size of what it draws into (4096x4096, or 4096x4096@0,2048). */
 static const char *name_of(void *pso);
-static char skips[8][64]; static volatile LONG nskips, skipping, skip_list = 1, took_effect; /* how often a step was left out or a shader swapped */
+static char skips[8][64]; static volatile LONG nskips, skipping, /* one bit per step that is out now */ skip_list = 1, took_effect; /* how often a step was left out or a shader swapped */
 /* What a skip means, worked out once when it is set: this is asked for every single draw. */
 typedef struct { int n, w, h, x, y, rt, kind; } Skip;
 static Skip skip_at[8];
@@ -179,12 +126,13 @@ static int left_out(List *s, int kind) {
     if (p && p->asked != skip_list) {
         const char *n = name_of(s->pso); char h[60]; int hit = 0;
         snprintf(h, sizeof h, "%016llx %016llx %016llx", p->cs, p->ps, p->vs);
-        for (int i = 0; i < nskips; i++) hit |= strstr(h, skips[i]) || (n && strstr(n, skips[i]));
+        for (int i = 0; i < nskips; i++) hit |= (strstr(h, skips[i]) || (n && strstr(n, skips[i]))) << i;
         p->skip = hit; p->asked = skip_list;
     }
-    if (p && p->skip) return 1;
+    if (p && (p->skip & skipping)) return 1;
     for (int i = 0; i < nskips; i++) {
         const Skip *k = &skip_at[i];
+        if (!(skipping >> i & 1)) continue;
         if (k->rt >= 0 && s->nrt != k->rt) continue; /* as the price list writes it: "1472x832, 4 targets" */
         if (k->kind == kind) return 1; /* "upscale", "rays" */
         if (kind == K_DRAW && k->n && s->w == k->w && s->h == k->h && (k->n == 2 || (s->vx == k->x && s->vy == k->y))) return 1;
@@ -221,10 +169,10 @@ static int step(void *l, int kind, int x, int y, int z, double tris) {
 
 /* ---- the list's functions ---- */
 
-static volatile LONG swapping; /* 1 = your shaders run, 0 = the game's */
+static volatile LONG swapping; /* one bit per shader of yours that runs now, 0 = the game's */
 static ID3D12PipelineState *variant(ID3D12PipelineState *p) {
     Pso *q = swapping ? pso_at(p, 0) : NULL;
-    if (!q || !q->swapped) return p;
+    if (!q || !q->swapped || !(q->bits & (unsigned)swapping)) return p;
     InterlockedIncrement(&took_effect);
     return (ID3D12PipelineState *)q->swapped;
 }
@@ -590,13 +538,14 @@ static void *copy_stream(const D3D12_PIPELINE_STATE_STREAM_DESC *a) {
     return d;
 }
 /* Builds the variants of every pipeline that uses this shader. Returns how many now have one; -1 = no file, -2 = Direct3D refused it. */
-static int swap_shader(uint64_t h) {
+static int swap_shader(uint64_t h, int bit) {
     SIZE_T n = 0; BYTE *code = own(h, &n); int done = 0, bad = 0; D3D12_SHADER_BYTECODE mine;
     if (!code) return -1;
     mine.pShaderBytecode = code; mine.BytecodeLength = n;
     for (int i = 0; i < 65536 && gpu; i++) {
         Pso *p = &psos[i]; void *made = NULL; HRESULT r;
         if (!p->pso || !p->desc || (p->cs != h && p->vs != h && p->ps != h)) continue;
+        if (p->swapped && p->bits) { p->bits |= 1u << bit; done++; continue; } /* two ideas with the same shader */
         if (p->stream) {
             D3D12_PIPELINE_STATE_STREAM_DESC *d = copy_stream((D3D12_PIPELINE_STATE_STREAM_DESC *)p->desc); SIZE_T at = 0; int type; BYTE *q;
             while (d && (q = part(d, &at, &type))) if (type == (p->cs == h ? 6 : p->ps == h ? 2 : 1)) *(D3D12_SHADER_BYTECODE *)q = mine;
@@ -609,11 +558,11 @@ static int swap_shader(uint64_t h) {
             if (p->ps == h) d.PS = mine; else d.VS = mine;
             r = REAL(ID3D12Device, CreateGraphicsPipelineState, gpu)(gpu, &d, &IID_ID3D12PipelineState, &made);
         }
-        if (SUCCEEDED(r)) { p->swapped = made; done++; } else { bad++; say("shader %016llx: refused by Direct3D (%08lx)", h, r); }
+        if (SUCCEEDED(r)) { p->bits = 1u << bit; p->swapped = made; done++; } else { bad++; say("shader %016llx: refused by Direct3D (%08lx)", h, r); }
     }
     return done ? done : bad ? -2 : 0;
 }
-static void unswap_all(void) { for (int i = 0; i < 65536; i++) psos[i].swapped = NULL; } /* not released: the card may still be using it */
+static void unswap_all(void) { for (int i = 0; i < 65536; i++) { psos[i].swapped = NULL; psos[i].bits = 0; } } /* not released: the card may still be using it */
 #else
 #define copy_compute(a) NULL
 #define copy_graphics(a) NULL

@@ -29,6 +29,9 @@ that costs most before tweaking.
 settings, an upscaler and shader precompilation are most of what there is. FromSoft caps at 60 with logic tied to it.
 Rockstar and FromSoft games have online modes: patched files offline only.
 
+**CATHODE (Alien: Isolation).** Direct3D 11, 32-bit, the graphics card is the limit at high resolutions. Settings in `DATA/ENGINE_SETTINGS.XML`. Its shadow filters read the same samples twice in 80 shaders, and few
+effects leave early: `wasted-graphics-work.md` is made from it.
+
 **TT Games (LEGO).** Direct3D 9, 32-bit, driver-heavy: candidates for DXVK and the 4 GB flag.
 
 **GameMaker, RPG Maker, Ren'Py, LÖVE, FNA/XNA, Godot.** Rarely limited by hardware. If one is slow, look for one bad

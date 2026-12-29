@@ -54,7 +54,7 @@ def set_goal(game: str, times: str, complaint: str | None, hz: int | None, caref
     b = read(game)
     old = b["goal"] or {}
     b["goal"] = {"times": times, "complaint": complaint or old.get("complaint"), "fps": wanted or old.get("asked") or hz or 60, "asked": wanted or old.get("asked"), "careful": careful,
-                 "since": old.get("since") or time.time(), **{k: chosen.get(k) or old.get(k) for k in ("start", "chose", "quality", "target", "fidelity")}}
+                 "since": old.get("since") or time.time(), **{k: chosen.get(k) or old.get(k) for k in ("start", "chose", "quality", "target", "fidelity", "limited")}}
     b.setdefault("said", time.time())
     b["touched"] = time.time()
     b.pop("stopped", None)
@@ -106,6 +106,14 @@ def progress(b: dict) -> dict:
     return out
 
 
+def was_there(b: dict) -> dict | None:
+    """The user's number was already on the screen before anything was done? Then reaching it is no result."""
+    every = [r for r in results(b["game"]) if not r["trade"]]
+    first = every[0] if every else None
+    plain = first is not None and not [x for x in first["installed"] or [] if x != "lab"]
+    return first if plain and first["fps"] >= 0.97 * b["goal"]["fps"] else None
+
+
 def progress_text(b: dict) -> str:
     """Both numbers, always: the whole goal, and the screen as the milestone on the way."""
     r, screen = progress(b), b["goal"]["fps"]
@@ -113,6 +121,8 @@ def progress_text(b: dict) -> str:
     if not r["fps"]:
         return f"Nothing measured yet. Goal {r['factor']:g}x; {name}: {screen:g} fps"
     L = f"{r['fps']:g} fps now, {r['times']:.2f}x of {r['factor']:g}x" + (f" ({r['from']:g} -> {r['to']:g} in the same spot)" if r["times"] > 1 else "") + f". {r['factor']:g}x would be {r['dream']:g} fps; {name}: {screen:g} fps"
+    if b["goal"].get("limited"):
+        L += f". With the machine held at {b['goal']['limited']}"
     if r["elsewhere"]:
         L += f". MEASURED ON THIS PC, not on the {_target(b)['name']} it is for"
     return L + (", reached" if r["fps"] >= 0.97 * screen else f", {1000 / r['fps'] - 1000 / screen:.1f} ms per frame away")
@@ -141,11 +151,13 @@ def price_cpu(game: str, profile: dict, label: str, fps: float) -> None:
     write(b)
 
 
-def price_gpu(game: str, r: dict, source: str, drawn_at: str = "") -> None:
+def price_gpu(game: str, r: dict, source: str, drawn_at: str = "", drawn_by: str = "") -> None:
     side = r["sides"][0]
     steps = [{"step": s["step"], "ms": s["ms"][0], "queue": s["queue"]} for s in r["steps"] if s["ms"][0] >= 0.02]
     b = read(game)
-    b["prices"]["gpu"] = {"from": source, "fps": side["fps"], "frame_ms": round(1000 / side["fps"], 2) if side["fps"] else 0, "at": time.time(), "steps": steps[:60], "drawn_at": drawn_at,
+    if drawn_by == "d3d11":  # its steps also hold the moments in which the card waits, so they do not say how busy it is
+        side = {**side, "graphics_ms": 0}
+    b["prices"]["gpu"] = {"from": source, "api": drawn_by, "fps": side["fps"], "frame_ms": round(1000 / side["fps"], 2) if side["fps"] else 0, "at": time.time(), "steps": steps[:60], "drawn_at": drawn_at,
                           "busy": round(side["graphics_ms"] * side["fps"] / 1000, 2) if side.get("graphics_ms") and side["fps"] else None}
     write(b)
 
@@ -224,6 +236,8 @@ def price_text(b: dict) -> str:
     for which, p in b["prices"].items():
         L.append(f"{which.upper()}: {p['frame_ms']} ms per frame at {p['fps']:g} fps ({p['from']}, {(time.time() - p['at']) / 60:.0f} min ago)" + (f", drawn at {p['drawn_at']}" if p.get("drawn_at") else "")
                  + (". First number: on the thread where it costs most; in brackets: all threads together" if any("wall" in s for s in p["steps"]) else ""))
+        if p.get("api") == "d3d11":
+            L.append("   Direct3D 11: a step after which the card waited for the processor looks dearer than it is. Leaving it out (`fps lab try --free --skip`) says what it is worth.")
         for s in sorted(p["steps"], key=lambda s: -_cost(s))[:20]:
             here = (which, s["step"]) in top
             L.append(f" {'>' if here else ' '} {_cost(s):6.2f} ms" + (f" ({s['ms']:.2f})" if "wall" in s else "") + f"  {s['step'][:100]}" + (f"   [{closed(b, s['step'])[1]}]" if here else ""))
@@ -492,13 +506,16 @@ def quit_check(game: str, timer: bool, rungs: tuple = (), final: bool = True) ->
         no.append("The lab is still in the game. What won belongs in a patch of its own: `fps lab keep`, `fps lab off`, `fps apply`, and one look that it does the same.")
     elif final and (w := winner(b)):
         no.append(w)
-    full = fps >= 0.97 * target
-    if r["times"] >= r["factor"] or (full and (b["goal"].get("asked") or b["goal"]["careful"])):
+    full, there = fps >= 0.97 * target, was_there(b)
+    if there:
+        yes.append(f"The {target:g} fps were there before anything was done ({there['label']}: {there['fps']:g} fps). That is no result. Tell the user, and ask what they want instead: a higher number, a better picture, or the same "
+                   "on less power (`fps goal ... --limited-to \"30 W\"`, references/delusional-goals.md: shrink the machine). Until then the goal is the factor.")
+    if r["times"] >= r["factor"] or (full and not there and (b["goal"].get("asked") or b["goal"]["careful"])):
         if not r["same_spot"]:
             no.append("The best number was measured in another spot than the first one. Record the first spot again with what is installed now: an easier place is not a win.")
         yes.append(f"Target reached: {fps:g} fps ({label}).")
         return {"ok": not no, "open": no, "done": yes, **out}
-    if full:
+    if full and not there:
         yes.append(f"MILESTONE: {fps:g} fps fills the screen ({target:g} Hz). Tell the user now, they may say that is enough. Nobody said so? The goal is still {r['factor']:g}x: headroom for the worst places, heat and noise.")
     if not fps:
         no.append("Nothing was measured with 3 runs yet: `fps bench run`.")
@@ -588,7 +605,8 @@ def status(game: str, suspect: str = "", next_: str = "") -> str:
     d = [s for s in dear(b) if not closed(b, s["step"])[0]] if b["prices"] else []
     who = b["suspect"] or (f"{d[0]['step'][:60]} ({_cost(d[0]):.1f} ms)" if d else "not known yet")
     waiting = len(lab.waiting(game))
-    return (f"{(time.time() - b['goal']['since']) / 60:.0f} min, {b['launches']} game starts, {len(b['tries'])} ideas measured{f', {waiting} waiting' if waiting else ''}. {progress_text(b)}. Suspect: {who}."
+    seen = len([t for t in lab.tries(game) if t["verdict"] in ("faster", "slower", "nothing") and t.get("at", "") >= time.strftime("%Y-%m-%d %H:%M", time.localtime(b["goal"]["since"])) and not any(x["proof"] == f"lab:{t['id']}" for x in b["tries"])])
+    return (f"{(time.time() - b['goal']['since']) / 60:.0f} min, {b['launches']} game starts, {len(b['tries']) + seen} ideas measured{f' ({seen} of them not in the books: `fps tried`)' if seen else ''}{f', {waiting} waiting' if waiting else ''}. {progress_text(b)}. Suspect: {who}."
             + (f" Next: {b['next']}." if b["next"] else ""))
 
 

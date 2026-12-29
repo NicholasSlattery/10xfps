@@ -214,6 +214,17 @@ class Module:
         end = code.find(b"\xcc", at)
         return low + (starts[-1] if starts else 0), low + (end if end >= 0 else len(code))
 
+    def guess(self, rva: int) -> tuple[int, int]:
+        """32-bit code has no table of its functions. This one goes on to its first return with padding behind it."""
+        for size in (6000, 1024, 128):
+            try:
+                code = self.read(self.base + rva, size)
+            except OSError:
+                continue
+            end = re.search(rb"(?:\xc3|\xc2..)(?=\xcc)", code, re.S)
+            return rva, rva + (end.end() if end else size)
+        return rva, rva
+
     def _near(self, rva: int) -> tuple[int, str]:
         x = self.exports()
         i = bisect.bisect_right(x, (rva, "\xff")) - 1
@@ -668,14 +679,14 @@ def _attach_code(out: dict, p: Process) -> None:
     by_name = {m.name: m for m in p.modules}
     for x in dict.fromkeys(want):
         m = by_name.get(re.split(r"[!+]", x)[0])
-        if not m or m.system or m.bits != 64:
+        if not m or m.system:
             continue
         rva = m.named[x] if x in m.named else int(x.rsplit("+", 1)[1], 16) if "!" not in x and "+" in x else next((a for a, n in m.exports() if x.endswith("!" + n)), None)
-        e = (m.whole(rva) or m._leaf(rva)) if rva is not None else None
+        e = (m.whole(rva) or m._leaf(rva)) if rva is not None and m.bits == 64 else m.guess(rva) if rva is not None else None
         if e and e[1] > e[0]:
             f = out["functions"].setdefault(x, {"hits": {}})
             try:
-                f.update(rva=e[0], size=e[1] - e[0], code=m.read(m.base + e[0], min(e[1] - e[0], 6000)).hex())
+                f.update(rva=e[0], size=e[1] - e[0], code=m.read(m.base + e[0], min(e[1] - e[0], 6000)).hex(), bits=m.bits)
             except OSError:
                 continue
 
@@ -711,7 +722,7 @@ def disassemble(r: dict, function: str) -> str:
         raise Fail("This needs capstone: `python -m pip install capstone` (ask the user first).") from e
     f = r["functions"][hits[0]]
     n = sum(f["hits"].values()) or 1
-    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_64)
+    md = capstone.Cs(capstone.CS_ARCH_X86, capstone.CS_MODE_32 if f.get("bits") == 32 else capstone.CS_MODE_64)
     L = [f"{hits[0]}: {f['size']} bytes, {sum(f['hits'].values())} samples in it. The time stands left of the instruction after the slow one."]
     for i in md.disasm(bytes.fromhex(f["code"]), f["rva"]):
         c = f["hits"].get(f"{i.address:#x}", 0)

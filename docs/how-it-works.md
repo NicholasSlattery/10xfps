@@ -14,6 +14,7 @@
    > this game and nobody has told you where.*
 5. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
    complained about. Is it the CPU, the GPU, or a cap?
+   Fast enough already? Then you can make it hard from the other side: the same frame rate on 30 watts.
    Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
 6. **Go into the code.** Known fixes first. Then it hunts for the one broken thing: UnhobbleX did not make PhysX 5% cheaper, it asked why it runs on one core.
    After that it prices every step of a frame, on the processor and on the graphics card, names the

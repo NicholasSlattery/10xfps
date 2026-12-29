@@ -12,7 +12,7 @@ from pathlib import Path
 from . import Fail, home, storage
 
 LOADS_CODE = {".dll", ".asi", ".exe", ".so"}
-JUNK = {".log", ".dxvk-cache", ".dmp"}
+JUNK = {".log", ".csv", ".dxvk-cache", ".dmp"}
 KEEP = {".dll", ".exe", ".asi", ".ini", ".cfg", ".xml", ".json", ".config", ".txt", ".toml", ".lua"}
 
 

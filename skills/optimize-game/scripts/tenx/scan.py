@@ -30,6 +30,7 @@ ENGINES = [
     ("cryengine", ["*crysystem.dll", "*crygame*.dll", "engine/engine.pak"]),
     ("frostbite", ["data/layout.toc", "data/win32/*.cat"]),
     ("id-tech", ["base/*.resources", "base/pak0*.pk4", "*/pak0.pk3", "id1/pak0.pak"]),
+    ("cathode", ["data/alienconfigs/*"]),
     ("godot", ["*.pck"]),
     ("gamemaker", ["data.win"]),
     ("rpgmaker", ["www/js/rpg_core.js", "js/rmmz_core.js", "*rgss*.dll"]),
@@ -176,10 +177,20 @@ def scan(game: dict) -> dict:
     return out
 
 
+def _begins(path: Path, with_: bytes) -> bool:
+    try:
+        with open(path, "rb") as f:
+            return f.read(len(with_)) == with_
+    except OSError:
+        return False
+
+
 def _engine(files: Files, exe: Path | None) -> tuple[str | None, str]:
     for name, patterns in ENGINES:
         if not any(_hit(files, p) for p in patterns):
             continue
+        if name == "godot" and not any(_begins(files.at(f), b"GDPC") for f in files if f.endswith(".pck")):
+            continue  # sound banks of Wwise have the same ending
         detail = ""
         if name == "unity":
             player = next((f for f in files if f.endswith("unityplayer.dll")), None)

@@ -12,14 +12,17 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
 | `options` | what is there for this game already, how your PC differs from the one it was measured on, and what your agent should ask you; `--for steam-deck` for another machine |
 | `pack` | a finished patch as a zip for another machine, with the steps in it |
-| `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books |
+| `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books. `goal --limited-to "30 W"`: the same frame rate on a machine you hold back |
 | `rewrite new / run / show` | [Capture and replay](../skills/optimize-game/references/exact-rewrites.md) real calls, compare implementations byte for byte and time the survivors. Set allowed differences with `goal --fidelity exact\|visual\|trade`. |
 | `hunt` | where could the one broken thing sit? One thread that does everything, an old library, a lock, a wait |
 | `lab new / try / look / prove / keep / off` | ideas inside the running game: flip a patch, a value, a shader or a whole graphics step on and off, and see what it gives |
+| `lab ride` | up to five ideas in turns while a benchmark or a ride goes on, judged for the whole way and for each part of it |
+| `lab same` | does a rewritten shader draw the same as the game's, byte for byte? Direct3D 11, on real draws, with controls |
+| `lab watts` | what a change does to the power draw, off and on in turns |
 | `lab add / queue / run / drop` | a list of ideas, the most promising tested first, risky ones last; goes on where it stopped after a crash |
 | `lab tour` | writes along while you ride or walk through a level: where is it slowest, and what costs the most there |
 | `lab spot` `lab set` `lab ceiling` | save the place where everything is measured; hold a value, such as the game's clock; leave out the dearest graphics steps all at once |
-| `price` `tried` | what every step of a frame costs in milliseconds, and what was tried on it |
+| `price` `tried` | what every step of a frame costs in milliseconds (graphics card: Direct3D 11 and 12), and what was tried on it |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
 | `launch` `stop` | start the game through its own store, so that it is signed in; ask it to close politely |
 | `live` `code` `shader` `gpu` | list a game's hidden settings and names, find a value in memory, read a function or a shader, build your own version of it, show one frame in order |

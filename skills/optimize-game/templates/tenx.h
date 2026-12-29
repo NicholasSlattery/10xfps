@@ -250,7 +250,11 @@ __declspec(dllexport) void tenx_retire(void) {
 BOOL WINAPI DllMain(HINSTANCE dll, DWORD why, LPVOID reserved) { (void)reserved; if (why == DLL_PROCESS_ATTACH) DisableThreadLibraryCalls(dll); return TRUE; }
 #else
 #ifdef TENX_SHADERS
+#ifdef TENX_SHADERS11
+#include "shaders11.h"
+#else
 #include "shaders.h"
+#endif
 #endif
 /* Is what the ini switches on really at work? A hook can sit in the right place and never be reached, which looks exactly like a cure that does
  * nothing. So the log says after each minute which keys were used so far, until all of them were. */

@@ -50,6 +50,24 @@ Metro: Last Light's PhysX scene and it would still crawl: the picture was never 
 When all else is quiet, ask the questions that sound stupid: Why does this run at all? Why on this thread? Who else solved it, and in what year? What if I delete
 this DLL's job and do it myself in 200 lines? What would the game's own developers have thrown out with one more year?
 
+**Sometimes the one broken thing is a habit.** In Alien: Isolation no single step gave more than about 2 ms, yet the sum took the game's own benchmark from 148.5 to 213.3 fps (3 runs a side). The same careless
+shadow filter sat in 80 shaders. So when one cure works, ask at once: where else does this game do that? `wasted-graphics-work.md` lists the usual habits.
+
+## Shrink the machine
+
+A goal that is reached before you start makes nobody inventive. Alien: Isolation ran at 148 fps at the highest settings, and the user wanted 120. So they made it hard from the other side: **120 fps, highest settings, with
+the graphics card held at about 30 W.** That is as delusional as "10x", and better in one way: more hardware cannot answer it, only less work a frame can.
+
+It went from 83 to 120 fps there (+45%; one start without the patch, two with it, so seen, not proven). The same patch at full power: +44%, 3 runs a side, at the same watts. What was won in the small machine counts in the big one,
+as frames or as silence.
+
+- **The user names the limit and sets it**, with the power mode of their laptop or its maker's tool: `fps goal "<game>" --fps 120 --limited-to "30 W"`. You offer it when `goal` or `quit-check` says the number was there already. You do not
+  change it, and you never list it as "the problem".
+- Other machines of this kind: on battery, the processor's power saver, a cap at half the refresh rate with "fewest watts" as the score, `--for steam-deck`.
+- Same limit on both sides, always. At the end measure both: with it and without it.
+- A cure can be worth more here than at full power, or less. Price the frame again under the limit.
+- Watts need turns inside one start (`fps lab watts`). From one start to the next the same game drew 17 and 22 W.
+
 ## Who says it is over
 
 Not you. In a real session with this skill, the agent settled for "the graphics card is the limit" after its first round, with
@@ -105,6 +123,17 @@ The third session, ten hours for +23% with the same picture (3 runs a side, in t
 | charger, recording and overlays, asked about one at a time over hours | `fps preflight`, once, before the first start |
 | helpers that ran out of their allowance with everything still in their heads | a folder each, `first.md` after 10 minutes, code on disk |
 | "what are you waiting for?" | say it before you wait |
+
+The Alien: Isolation session, and what is different now:
+
+| Lost on | Now |
+|---|---|
+| 52 minutes until the first cure ran: the lab knew graphics steps only in Direct3D 12 | `price`, `--skip` and `--shader` work in Direct3D 11 as well, 32-bit too |
+| a comparison tool for shaders, written for this one game | `lab same` |
+| "zero difference", several times, because nothing was drawn there | two controls first, and `NOTHING DRAWN` as an answer |
+| one idea for each run of the benchmark | `lab ride`: five in one run |
+| watts from different starts | `lab watts`, and `bench compare` shows energy a frame |
+| 25 starts, and the books said "0 ideas measured" | the status counts what the lab knows, and says what is not in the books |
 
 ## The other half: do not fool yourself
 

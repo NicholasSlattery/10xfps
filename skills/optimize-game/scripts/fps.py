@@ -13,7 +13,7 @@ if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
 from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, games, github, goal, gpu, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
-                  live, look, mods, patch, profile, ready, rewrite, scan, sensors, shader, storage, wiki, win)
+                  live, look, mods, patch, profile, ready, rewrite, ride, scan, sensors, shader, storage, wiki, win)
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -47,7 +47,7 @@ def installed(name: str) -> list[dict]:
 
 def timer_fits(s: dict) -> bool:
     """Can the graphics timer read this game?"""
-    return s["bits"] == 64 and "d3d12" in [*s["apis"], *s["apis_possible"]] and not s["anticheat"]
+    return bool(patch.timer_for(s, s["bits"])) and not s["anticheat"]
 
 
 def rungs(s: dict) -> tuple:
@@ -175,12 +175,12 @@ def do_goal(a):
     fidelity = a.fidelity or old.get("fidelity")
     if fidelity == "exact" and start in ("finished", "tuned") and o["patches"]:
         raise Fail("Finished patches have no exact replay evidence. Use --start own for exact rewrites.")
-    b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps, start=a.start, chose=a.user_chose, quality=a.quality, target=o["for"], fidelity=fidelity)
+    b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps, start=a.start, chose=a.user_chose, quality=a.quality, target=o["for"], fidelity=fidelity, limited=a.limited_to)
     if start == "finished":
         text = goal.finished(s, b["chose"], b["quality"], o["patches"], o["fixes"], there)
     else:
         text = goal.brief(s, h, found, b["complaint"], a.times, bench.LIMITS.get(limit_of(s["name"])), ME, ask_wiki(s["name"], s["appid"]), b["fps"] if a.fps else None, b["quality"], start or "",
-                          o["differences"] + [f"Idea: {x}" for x in o["hints"]] + [f"Idea, if {x}: {y}" for x, y in o["if_so"]], there)
+                          o["differences"] + [f"Idea: {x}" for x in o["hints"]] + [f"Idea, if {x}: {y}" for x, y in o["if_so"]], there, b.get("limited") or "")
     text += "\nOutput requirement: " + (fidelity or "exact first, then visually equivalent. Ask before trades") + "."
     return {"brief": text, "goal": b}, text
 
@@ -252,6 +252,7 @@ def do_bench(a):
         L = [f"{r['game']}: {r['before']} -> {r['after']}  ({r['runs'][0]} and {r['runs'][1]} runs, scene: {r['scene'] or 'not named'})", "",
              "| | Before | After | Change | Verdict |", "|---|---|---|---|---|"]
         L += [f"| {x['metric']} | {x['before']} | {x['after']} | {'from 0' if x['change'] == float('inf') else format(x['change'], '+.0%')} | {x['verdict']} |" for x in r["rows"]]
+        L += [f"| {x['metric']} | {x['before']} | {x['after']} | {x['change']:+.0%} | {x['verdict']} |" for x in r["power"]]
         L += ["", f"Limit: {', '.join(r['limit_before']) or 'unknown'} -> {', '.join(r['limit_after']) or 'unknown'}"] + r["notes"]
         b = ledger.read(g["name"])
         if b["goal"]:
@@ -581,7 +582,7 @@ def do_rewrite(a):
 
 def do_lab(a):
     if a.what == "selftest":
-        r = lab.selftest(lambda x: print(x, file=sys.stderr, flush=True), a.api, a.bits, "warp" if a.warp else "hw")
+        r = lab.selftest(lambda x: print(x, file=sys.stderr, flush=True), a.api, a.bits, "warp" if a.warp else "hw", a.only)
         if not r["ok"]:
             raise Fail("\n".join(["The lab does not work here:"] + [f"  {t['test']}: {t['got']}" for t in r["tests"] if not t["ok"]] + r["notes"]))
         return r, "\n".join([f"All {len(r['tests'])} checks passed: the lab works on this PC."] + r["notes"])
@@ -596,8 +597,8 @@ def do_lab(a):
         if a.ready and ledger.fidelity(name) == "exact":
             raise Fail("Start a clean lab for exact rewrites.")
         if not lab.tested():
-            do_lab(argparse.Namespace(what="selftest", api="d3d11", bits=64, warp=False))
-        r = lab.new(s, a.proxy, False if a.no_timer else None, a.ready, not a.let_it_pause)
+            do_lab(argparse.Namespace(what="selftest", api="d3d11", bits=64, warp=False, only=""))
+        r = lab.new(s, a.proxy, False if a.no_timer else a.timer, a.ready, not a.let_it_pause)
         return r, (hw.preflight_text(hw.preflight()) + f"\n\nThe lab is in {name} (as {r['proxy']}.dll). Your code: {Path(r['folder']) / 'patch.c'}\nStart the game once and leave it open at the bad spot: {ME} launch \"{a.game}\"\nNot sure where it is slowest? Ride or walk through the level: {ME} lab tour \"{a.game}\"\n"
                    f"Then one idea after the other, without a restart:\n  {ME} lab try \"{a.game}\" \"what if X were free\" --free --flip my_key\n"
                    + ("Every graphics step gets a price as well: " + f"{ME} price \"{a.game}\" --gpu\n" if r["timer"] else "") + f"Out again: {ME} lab off \"{a.game}\"")
@@ -607,6 +608,16 @@ def do_lab(a):
         step = ledger.match(ledger.read(name), a.step) if a.step else ""
         r = lab.attempt(name, a.idea, a.seconds, step, a.cure or "", a.free, lambda x: print(x, file=sys.stderr, flush=True), not a.background, a.whole, **wish(a))
         return r, lab.describe(r) + booked(name, a.game, r)
+    if a.what == "ride":
+        r = ride.ride(name, a.idea, a.seconds, a.parts, a.every, a.wait, not a.background, tell=lambda x: print(x, file=sys.stderr, flush=True))
+        first = next((t for t in r["ideas"] if t["verdict"] in ("faster", "slower", "nothing")), None)
+        return r, ride.describe(r) + (f"\nIn the books, one by one: {ME} tried \"{a.game}\" --step \"<which step>\" --cure <kind> --proof lab:{first['id']}" if first else "")
+    if a.what == "same":
+        r = ride.same(name, a.shader, a.draws, a.seconds, not a.background)
+        return r, ride.describe_same(r)
+    if a.what == "watts":
+        r = ride.watts(name, a.turns, a.seconds, not a.background, lambda x: print(x, file=sys.stderr, flush=True), **wish(a))
+        return r, ride.describe_watts(r)
     if a.what == "add":
         if a.cure and a.cure not in lab.CURES:
             raise Fail("--cure is one of: " + "; ".join(f"{k} ({v})" for k, v in lab.CURES.items()))
@@ -722,11 +733,11 @@ def do_price(a):
         ledger.price_cpu(name, profile.load(bench.runs_dir(name), a.profile), a.profile, a.fps)
     if a.gpu:
         if not timer_fits(s):
-            raise Fail("The timer reads 64-bit Direct3D 12 games only. Take the numbers from RenderDoc, PIX or Nsight: --gpu-steps \"shadows=2.4\" ... --fps <fps> --source <tool>")
+            raise Fail("The timer reads Direct3D 12 (64-bit) and Direct3D 11 games only. Take the numbers from RenderDoc, PIX or Nsight: --gpu-steps \"shadows=2.4\" ... --fps <fps> --source <tool>")
         where = str(lab.folder(name) / "gpu-steps.txt") if a.gpu is True else a.gpu
         end = gpu.read(where)["seconds"]
-        r = gpu.read(where, max(0, end - a.last), 1e9)
-        ledger.price_gpu(name, r, f"the graphics timer, last {a.last:g} s", gpu.drawn_at(r))
+        r = gpu.read(where, max(0, end - a.last), 1e9, a.detail)
+        ledger.price_gpu(name, r, f"the graphics timer, last {a.last:g} s", gpu.drawn_at(r), lab._timer(lab._saved(name)) if a.gpu is True else "")
     for which, steps in (("gpu", a.gpu_steps), ("cpu", a.cpu_steps)):
         if steps:
             if not a.fps:
@@ -856,7 +867,7 @@ def do_shader(a):
     if not a.source:
         raise Fail("--source: your .hlsl file.")
     p = shader.build(Path(a.source), a.hash, a.target, where / "replace", a.entry, a.half, a.define)
-    return {"file": str(p)}, f"Built {p}\nCompare it with the game's own, inside the running game: {ME} lab try \"{a.game}\" \"<what>\" --shader {a.hash}"
+    return {"file": str(p)}, f"Built {p}\nCompare it with the game's own, inside the running game: {ME} lab try \"{a.game}\" \"<what>\" --shader {a.hash}\nDirect3D 11: does it draw the same, byte for byte? {ME} lab same \"{a.game}\" --shader {a.hash}"
 
 
 def do_compact(a):
@@ -1011,6 +1022,7 @@ def main(argv=None) -> int:
     c.add_argument("--complaint", help="what the user said is wrong, in their words")
     c.add_argument("--times", default="10x")
     c.add_argument("--fps", type=float, help="the frame rate to reach; without it, what the screen can show")
+    c.add_argument("--limited-to", metavar="WHAT", help="the user holds the machine back on purpose: \"30 W\", \"battery\", \"60 percent power\". It makes a target hard that is already reached")
     c.add_argument("--quality", choices=choose.QUALITY, help="the picture quality the user wants to play at; set before the first measurement")
     c.add_argument("--fidelity", choices=["exact", "visual", "trade"], help="strictest allowed difference: exact replay only, visually equivalent, or disclosed trades")
     c.add_argument("--start", choices=list(choose.STARTS), help="what the user chose: " + "; ".join(f"{k} = {v}" for k, v in choose.STARTS.items()))
@@ -1101,6 +1113,8 @@ def main(argv=None) -> int:
                        ("add", "put an idea in the queue, tested in the order of what it could give"), ("queue", "the ideas that wait, the most promising first"),
                        ("run", "test everything in the queue, one after the other; goes on where it stopped after a crash"), ("drop", "take an idea out of the queue, with a reason"),
                        ("spot", "save the place where everything is measured, or compare with it after a restart"), ("tour", "ride or walk through the level: where is it slowest, and what is dear there"), ("ceiling", "leave out the dearest graphics steps all at once: a wall for these steps, never a reason to stop"),
+                       ("ride", "up to five ideas in turns while a benchmark or a ride goes on: each meets every part of the way"),
+                       ("same", "does your version of a shader draw the same, byte for byte? Direct3D 11, inside the running game"), ("watts", "what a change does to power: off and on in turns, in one start of the game"),
                        ("prove", "three runs with it and three without, in turns, in one start of the game: the proof"), ("keep", "make the lab's code a patch of its own"), ("status", "is it in, does it answer, what happened last"), ("off", "take the lab out of the game")):
         x = b.add_parser(name, parents=[common], help=text, description=text)
         x.add_argument("game")
@@ -1108,6 +1122,7 @@ def main(argv=None) -> int:
             x.add_argument("--proxy", help="which DLL to stand in for")
             x.add_argument("--ready", metavar="PATCH", help="start from a finished patch: " + ", ".join(patch.ready()))
             x.add_argument("--let-it-pause", action="store_true", help="do not keep the game running while another window is in front (only if keeping it running makes trouble)")
+            x.add_argument("--timer", choices=list(patch.TIMERS), help="which stopwatch for graphics steps, if the scan guesses wrong")
             x.add_argument("--no-timer", action="store_true", help="without the stopwatch for graphics steps")
         if name == "add":
             x.add_argument("--worth", type=float, metavar="PERCENT", help="what it could give; without it, taken from the step's price")
@@ -1146,7 +1161,22 @@ def main(argv=None) -> int:
             x.add_argument("--same-picture", action="store_true", help="checked with `lab look`")
             x.add_argument("--trade", metavar="WHAT", help="what gets worse in the picture; then it never counts as the best result")
             x.add_argument("--background", action="store_true")
-        if name in ("try", "add", "look", "prove"):
+        if name == "ride":
+            x.add_argument("--idea", action="append", required=True, metavar="TEXT", help="\"name: key=1 skip:<step> shader:<hash> 0x1234:f=1,0.5\", up to five times")
+            x.add_argument("--seconds", type=float, default=60, help="at most; it ends earlier when the game does")
+            x.add_argument("--parts", type=int, default=6, help="judge the way in this many pieces as well")
+            x.add_argument("--every", type=int, default=16, metavar="FRAMES", help="change the idea after this many frames")
+            x.add_argument("--wait", type=float, default=0, metavar="S", help="the game is about to start: wait this long for it")
+        if name == "same":
+            x.add_argument("--shader", required=True, metavar="HASH", help="your version of it must be built already")
+            x.add_argument("--draws", type=int, default=12)
+            x.add_argument("--seconds", type=float, default=30, help="at most")
+        if name == "watts":
+            x.add_argument("--turns", type=int, default=8)
+            x.add_argument("--seconds", type=float, default=10, help="per turn")
+        if name in ("ride", "same", "watts"):
+            x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
+        if name in ("try", "add", "look", "prove", "watts"):
             x.add_argument("--flip", action="append", default=[], metavar="KEY[=0,1]", help="a key of patch.c, with a value per side")
             x.add_argument("--mem", action="append", default=[], metavar="0xADDR:f=1,0.5", help="a value in memory (f, i, d, b)")
             x.add_argument("--code", action="append", default=[], metavar="0xADDR=C3", help="other bytes over a function's start; C3 returns at once")
@@ -1162,6 +1192,7 @@ def main(argv=None) -> int:
     x.add_argument("--api", default="d3d11", choices=["d3d11", "d3d9", "d3d9ex", "gl"])
     x.add_argument("--bits", type=int, default=64, choices=[64, 32])
     x.add_argument("--warp", action="store_true", help="without a graphics card")
+    x.add_argument("--only", default="", choices=["code", "d3d11", "d3d12"], help="one part, while working on it; does not count as passed")
     c = cmd("hunt", do_hunt, "where could the ONE broken thing sit? one thread, one library, one lock: what a price list does not show")
     c.add_argument("game")
     c.add_argument("--label", help="which profile; the newest without it")
@@ -1171,6 +1202,7 @@ def main(argv=None) -> int:
     c.add_argument("--profile", metavar="LABEL", help="take the processor's side from this profile")
     c.add_argument("--gpu", nargs="?", const=True, metavar="FILE", help="take the graphics side from the timer in the lab (or from this timer or file)")
     c.add_argument("--last", type=float, default=20, metavar="S", help="with --gpu: the last seconds of the recording")
+    c.add_argument("--detail", action="store_true", help="with --gpu: every shader a step of its own. For full-screen effects, which all draw into pictures of one size")
     c.add_argument("--gpu-steps", nargs="+", metavar="NAME=MS", help="the graphics side by hand, from RenderDoc, PIX or Nsight")
     c.add_argument("--cpu-steps", nargs="+", metavar="NAME=MS")
     c.add_argument("--source", default="", help="which tool those come from")

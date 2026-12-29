@@ -3,7 +3,9 @@
  * Loaded as @PROXY@.dll from the game's folder. It watches lab.ini in its own folder (outside the game): which build of patch.c to use and
  * what to flip. It loads a new build without a restart, changes sides every few frames, and writes the frame times of each side to lab.txt.
  * Nothing here changes a file of the game. Remove it with `fps lab off`. */
-#ifdef TENX_TIMER
+#ifdef TENX_TIMER11
+#include "gpu-timer11.c"
+#elif defined TENX_TIMER
 #include "gpu-timer.c"
 #else
 #include "tenx.h"
@@ -31,7 +33,7 @@ static void note(const char *fmt, ...) {
 
 /* ---- the experiment ---- */
 
-typedef struct { char kind, type, key[64]; BYTE *at, was[16], code[SIDES][16]; double v[SIDES]; int n, fights, ready; } Item;
+typedef struct { char kind, type, key[64]; BYTE *at, was[16], code[SIDES][16]; double v[SIDES]; int n, fights, ready; } Item; /* n: bytes of code, or which bit a skip or a shader has */
 typedef struct { int id, every, settle, sides, hold, count; Item items[16]; } Trial;
 static Trial cur, next_one;
 
@@ -60,8 +62,8 @@ static void show_side(int side) {
         if (t->kind == 'p' && set_key) set_key(t->key, t->v[side]);
         if (t->kind == 'm') { as_bytes(t->type, t->v[side], b); poke(t->at, b, width(t->type)); }
         if (t->kind == 'c' && memcmp(t->at, t->code[side], t->n)) write_code(t->at, t->code[side], t->n);
-        if (t->kind == 's') skip |= side > 0;
-        if (t->kind == 'r') swap |= side > 0;
+        if (t->kind == 's' && t->v[side]) skip |= 1 << t->n;
+        if (t->kind == 'r' && t->v[side]) swap |= 1 << t->n;
     }
 #ifdef TENX_TIMER
     skipping = skip; swapping = swap;
@@ -78,6 +80,7 @@ static void hold_values(int side) {
         if (memcmp(t->at, b, width(t->type))) { t->fights++; poke(t->at, b, width(t->type)); }
     }
 }
+static long effect_of[SIDES], effect_was; /* steps left out and shaders swapped, for each side */
 static void put_back(void) {
     int effect = 0;
     if (!cur.id) return;
@@ -90,10 +93,10 @@ static void put_back(void) {
         if (t->fights) note("F %d %s %d", cur.id, t->key, t->fights);
     }
 #ifdef TENX_TIMER
-    if (effect) note("N %d %ld", cur.id, took_effect);
-    took_effect = 0;
+    if (effect) note("N %d %ld %ld %ld %ld %ld %ld %ld", cur.id, took_effect, effect_of[0], effect_of[1], effect_of[2], effect_of[3], effect_of[4], effect_of[5]);
+    took_effect = 0; effect_was = 0; memset(effect_of, 0, sizeof effect_of);
 #else
-    (void)effect;
+    (void)effect; (void)effect_was;
 #endif
     cur.id = 0; side_now = SIDES; /* belongs to no side until the next one has begun */
 }
@@ -136,6 +139,9 @@ static void lab_frame(int source) {
         if (counted >= cur.every && sum >= 50) { /* at least 50 ms, for very fast games */
             note("B %d %s %d %d %.3f %.3f", cur.id, build, side, counted, sum, worst);
             before = side; block++; counted = 0; sum = worst = 0;
+#ifdef TENX_TIMER
+            effect_of[side] += took_effect - effect_was; effect_was = took_effect;
+#endif
             side = cur.hold >= 0 ? cur.hold : side_of(block);
             in_block = 0;
             if (side == before) in_block = cur.settle + 1; /* nothing changed, so nothing has to settle */
@@ -161,7 +167,7 @@ static int hex(const char *s, BYTE *to) {
 }
 
 static void read_trial(const char *file) {
-    char k[8], line[400], *w[10]; Trial *t = &next_one;
+    char k[8], line[400], *w[10]; Trial *t = &next_one; int own_shaders = 0;
     memset(t, 0, sizeof *t);
     t->id = GetPrivateProfileIntA("lab", "id", 0, file); t->every = GetPrivateProfileIntA("lab", "every", 32, file);
     t->settle = max(1, GetPrivateProfileIntA("lab", "settle", 8, file)); t->hold = GetPrivateProfileIntA("lab", "hold", -1, file); t->sides = 1;
@@ -178,11 +184,11 @@ static void read_trial(const char *file) {
         int first = x->kind == 'm' ? 3 : 2, many = n - first;
         if (x->kind == 'm') x->type = n > 2 ? w[2][0] : 'i';
         for (int s = 0; s < SIDES; s++) {
-            const char *v = many > 0 ? w[first + (s < many ? s : 0)] : "0"; /* left out = as on side A */
+            const char *v = many > 0 ? w[first + (s < many ? s : 0)] : (x->kind == 's' || x->kind == 'r') && s ? "1" : "0"; /* left out = as on side A */
             if (x->kind == 'c') { if (*v == '-') memset(x->code[s], 0, 16); else x->n = hex(v, x->code[s]); }
             else x->v[s] = atof(v);
         }
-        if (x->kind == 's' || x->kind == 'r') many = 2;
+        if ((x->kind == 's' || x->kind == 'r') && many <= 0) many = 2;
         if (many > t->sides) t->sides = many < SIDES ? many : SIDES;
         if (x->kind == 'm' || x->kind == 'c') {
             x->at = address(x->key);
@@ -193,14 +199,22 @@ static void read_trial(const char *file) {
         x->ready = 1;
         if (x->kind == 's') {
 #ifdef TENX_TIMER
-            skip_add(x->key);
+            x->n = nskips; if (nskips < 8) skip_add(x->key); else x->ready = 0;
 #else
             note("U %d %s", t->id, x->key); x->ready = 0;
 #endif
         }
         if (x->kind == 'r') {
 #ifdef TENX_TIMER
-            int r = swap_shader(strtoull(x->key, NULL, 16));
+            int r = swap_shader(strtoull(x->key, NULL, 16), x->n = own_shaders++);
+            note("R %d %s %d", t->id, x->key, r);
+#else
+            note("U %d %s", t->id, x->key); x->ready = 0;
+#endif
+        }
+        if (x->kind == 'v') { /* draw with your shader and with the game's, and compare what comes out */
+#ifdef TENX_TIMER11
+            int r = test_shader(t->id, strtoull(x->key, NULL, 16), max(1, (int)x->v[0]));
             note("R %d %s %d", t->id, x->key, r);
 #else
             note("U %d %s", t->id, x->key); x->ready = 0;
@@ -208,6 +222,7 @@ static void read_trial(const char *file) {
         }
         t->count++;
     }
+    (void)own_shaders;
 #ifdef TENX_TIMER
     InterlockedIncrement(&skip_list);
 #endif
@@ -298,8 +313,12 @@ static void listen(void) {
         PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN make = (PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN)GetProcAddress(m, "D3D11CreateDeviceAndSwapChain"); ID3D11Device *dev = NULL; IDXGISwapChain *s = NULL; void *one = NULL;
         d.OutputWindow = w = CreateWindowA("STATIC", "", WS_POPUP, 0, 0, 16, 16, NULL, NULL, NULL, NULL); dxgi = 1;
         if (make && SUCCEEDED(make(NULL, D3D_DRIVER_TYPE_WARP, NULL, 0, NULL, 0, D3D11_SDK_VERSION, &d, &s, &dev, NULL, NULL)) && s) {
+#ifdef TENX_TIMER11
+            hook_swapchain(s); /* the game's window was made where the timer did not look: all windows share this table */
+#else
             if (SUCCEEDED(IDXGISwapChain_QueryInterface(s, &IID_IDXGISwapChain1, &one)) && one) { slot(one, 22, lab_present1, &real_present1); IDXGISwapChain1_Release((IDXGISwapChain1 *)one); }
             slot(s, 8, lab_present, &real_present);
+#endif
             IDXGISwapChain_Release(s); note("L dxgi");
         }
         if (dev) ID3D11Device_Release(dev);
@@ -388,6 +407,12 @@ static DWORD WINAPI watcher(void *unused) {
         if (k % 10 == 9) { /* once a second */
             LONG now = frames_seen;
             note("H %.0f %ld %ld %s", now_ms(), now, chosen, build);
+            if (cur.id && k % 50 == 49) { /* what was reached so far: a benchmark that ends the game leaves no time to say it at the end */
+#ifdef TENX_TIMER
+                note("n %d %ld %ld %ld %ld %ld %ld %ld", cur.id, took_effect, effect_of[0], effect_of[1], effect_of[2], effect_of[3], effect_of[4], effect_of[5]);
+#endif
+                tell_keys("z");
+            }
             if (behind_step(now)) note("W 1");
             quiet = now == before ? quiet + 1 : 0; before = now;
 #ifdef TENX_TIMER

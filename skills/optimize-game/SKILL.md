@@ -44,6 +44,8 @@ have to ask ("the opening ride plays once, about 4 minutes, nothing for you to d
    ("everywhere" means the busiest scene); which frame rate is enough, and which output differences they permit (`--fidelity` below). Add what fits: capped, is that on purpose? Multiplayer and no anti-cheat found: do you play it online? `fps preflight "<game>"` lists the rest: charger, recording, overlays, free memory. Once, now, not in the middle.
 3. **Set the goal.** `fps goal "<game>" --start <choice> --quality <quality> --complaint "<their words>"` writes the brief. Work from it, do not soften it. Without a goal, nothing
    can be measured or changed. Why it is worded that way: `references/delusional-goals.md`.
+   The number is on the screen already before you did anything? Then it is no goal. Say so, and offer a harder one: a higher number, or **the same number on a machine held back on purpose**
+   (`--limited-to "30 W"`): quiet, cool, long on battery. The user picks the limit and sets it, not you.
 4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once **in a borderless window**, ride through the level once (`fps lab tour`: where is it slowest, and what is dear there?), save the worst place (`fps lab spot`), and record the baseline (*Measuring*).
 5. **Known fixes, they are cheap.** Machine, notes, mods. One at a time, each measured. What needs a restart: as few as possible.
 6. **Hunt.** `fps profile` over the bad spot, then `fps hunt`: one thread that does everything, an old library, a lock, a wait. Somebody may have replaced it already
@@ -98,13 +100,16 @@ Not with anti-cheat, ever. For everything else this is how you work. Full guide:
 ```
 fps lab new "<game>"                       # tests itself on pretend games first, then goes in; undo: fps lab off
 fps launch "<game>" --told "..."           # once. The user goes to the bad spot and stands still. It stays open.
-fps price "<game>" --gpu                   # every graphics step in ms (64-bit Direct3D 12)
+fps price "<game>" --gpu                   # every graphics step in ms (Direct3D 11, 64-bit Direct3D 12); --detail: each shader
 fps lab tour "<game>"                                                                    # while the user rides or walks: the slowest parts, with pictures
 fps lab spot "<game>" "<which save, where to go, where to look>"                          # the way back after a crash
 fps lab try "<game>" "shadows for free" --skip 4096x4096 --step "4096x4096"              # what is it worth at most?
 fps lab try "<game>" "shadows in turns" --flip turns --cure reuse --step "4096x4096"     # your code, in patch.c
 fps lab add "<game>" "own shadow filter" --flip mine --cure replace --step "4096x4096"   # or into the queue; --worth, --by, --risky
 fps lab run "<game>"                                                                     # tests the queue, most promising first
+fps lab ride "<game>" --idea "early out: shader:<hash>" --idea "no copy: copy=0"         # up to 5 ideas in turns while a benchmark or a ride goes on
+fps lab same "<game>" --shader <hash>                                                    # Direct3D 11: does yours draw the same, byte for byte?
+fps lab watts "<game>" --flip turns                                                      # what it does to power, in turns
 fps lab look "<game>" --flip turns                                                       # same picture?
 fps lab prove "<game>" --name turns --flip turns --same-picture                          # 3 runs a side, same start, at the saved spot
 fps lab prove "<game>" --everything --same-picture                                       # the whole package against the untouched game
@@ -118,6 +123,9 @@ fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns
   The picture may break during this. Say so before.
 - **That test never says a game cannot get faster.** It limits the one part you left out. It is blind to a broken library, a lock, a lonely thread. The same goes for
   `fps lab ceiling`, which leaves out the 8 dearest graphics steps together: a low number there means *hunt on the other side*, not *stop*.
+- **Standing still answers for one place. `lab ride` answers for the whole way**: each idea meets every part of it, and a win that is only there in one corner shows. Use it as soon as two ideas wait.
+- **A check that cannot fail proves nothing.** Before you compare two shaders: does the step draw anything here, and does a version spoiled on purpose fail? `lab same` does the first and tells you to do the second.
+- **Graphics steps**: read `references/wasted-graphics-work.md` before you write your first shader. The same samples read twice, 112 values held where 12 do, no early way out: found once, it is usually in many shaders.
 - **A gain is not a cure.** 2% off a step that costs a quarter of the frame leaves the step open. A proof of four changes together belongs to the four together.
 - **The game crashed?** One idea is lost, not the list. `fps crash`, start again, go to the saved spot, `fps lab run`. What crashed goes to the end; the second time it is out.
 - **The build names code that nothing calls?** Then it was never tested, whatever the verdict said. Wire it up or delete it.
@@ -170,6 +178,7 @@ read only `result.md`. One stops halfway? The next one gets the same folder. A n
   Windows for a device that is not there.
 - **What is not used?** `fps watch` and every `bench run` show load, clocks, watts and heat. Graphics card under 90%: the processor or a wait
   is in the way. One processor thread full and 19 idle: an opening for `move`. Held back by power or heat: every saved millisecond counts double.
+  Watts move from one start to the next (17 and 22 W for the same thing), so `lab watts` compares them in turns. A faster game at the same watts is a win for power too: tell millijoules a frame.
   Video memory above 93%: textures travel, which hitches.
 - Engine by engine: `references/engines.md`. Read the source of good mods for this game, also if you do not install them: they show where the
   engine's passes and functions are.
@@ -217,6 +226,7 @@ fps bench compare "<game>" baseline dxvk
   of installed changes; `compare` says what differs.
 - Remove caps, V-Sync and frame generation while measuring. `cap-or-wait` means you did not. Match the metric to the complaint: stutter is
   1% low and hitches per minute, not average fps.
+- `compare` says `NOT THE SAME MACHINE STATE`: the card was allowed other watts on one side (charger, power plan, fan mode). The numbers are worthless. Record both sides again.
 - Laptops heat up, and later runs lose. `lab prove` takes turns for you. By hand: A B B A.
 - **Open the pictures.** `fps shots "<game>"`: sharp? fills the screen? right place? an overlay in the corner that costs frames?
 

@@ -82,8 +82,11 @@ Test yours against the original method on thousands of random inputs *before* it
 | edit `patch.c`, `fps lab try ... --flip my_key` | builds it, loads it into the running game, turns the old one off, flips your key off-on-on-off-off-on ... | build under 1 s, verdict 5 to 20 s |
 | `--mem 0x164f280:f=25,12.5` | writes a value per side, puts it back if the game overwrites it, restores it afterwards | 5 to 20 s |
 | `--code 0x1234=C3` | makes a function return at once. Only for functions that give nothing back | 5 to 20 s |
-| `--skip 4096x4096` / `--skip <shader hash>` / `--skip rays` | leaves those graphics steps out (Direct3D 12) | 5 to 20 s |
-| `--shader <hash>` | runs your version of a shader on side B (Direct3D 12). Several with commas, or `all` | 5 to 20 s |
+| `--skip 4096x4096` / `--skip <shader hash>` / `--skip rays` | leaves those graphics steps out (Direct3D 11 and 12) | 5 to 20 s |
+| `--shader <hash>` | runs your version of a shader on side B (Direct3D 11 and 12). Several with commas, or `all` | 5 to 20 s |
+| `fps lab ride --idea "a: key=1" --idea "b: shader:<hash>"` | up to five ideas and the untouched game, in turns of 16 frames, while a benchmark or a ride goes on. Judges the whole way and each part of it. `--wait 120` catches a benchmark that starts by itself | one run |
+| `fps lab same --shader <hash>` | your shader against the game's on real draws, byte for byte (Direct3D 11) | 5 to 30 s |
+| `fps lab watts ...` | off, on, on, off: watts of card and processor, and millijoules a frame | 2 min |
 | `fps lab look ...` | photographs the same spot off, on, on, off; each picture is the average of 16, so moving leaves do not count; Butteraugli compares | 10 s |
 | `fps lab prove ...` | 3 runs a side, in turns, every frame recorded, at the saved spot | 6 x 30 s |
 | `fps lab tour` | writes along while the user rides or walks: the slowest parts of the way, with pictures and what was dear there | 60 s |
@@ -116,7 +119,8 @@ let one start answer them.
 
 ### Price list
 - Processor: `fps profile "<game>" --label city`, then `fps price "<game>" --profile city --fps <fps while recording>`.
-- Graphics card, 64-bit Direct3D 12: `fps price "<game>" --gpu`. More detail: `fps gpu <lab folder's name> --detail` with shader hashes, `--only 4096x4096`.
+- Graphics card, Direct3D 11 (32- and 64-bit) and 64-bit Direct3D 12: `fps price "<game>" --gpu`. `--detail` makes every shader a step of its own: full-screen effects all draw into pictures of one size. More: `fps gpu <lab folder's name> --detail`, `--only 4096x4096`.
+  In Direct3D 11 a step after which the card waits for the processor looks dearer than it is. `lab try --free --skip` tells its worth.
 - Graphics card, everything else: RenderDoc, PIX or Nsight (big installs, ask first), or leave passes out one by one in `patch.c` and read the
   difference. Then `fps price --gpu-steps "shadows=2.4" "fog=1.1" --fps 60 --source RenderDoc`.
 
@@ -144,6 +148,8 @@ Make the suspect disappear in the crudest way before you write a cure. The pictu
 - It never tells you that a game cannot get faster. It cannot see the lock, the lonely thread or the wrong library next door.
 
 ### Then the cure
+A graphics step? Go down the list in [Wasted graphics work](wasted-graphics-work.md) first: the picture stays, and it is the quickest to write.
+
 Go through the kinds of cure in SKILL.md, and take a *different kind* when one fails. What usually fits:
 
 | Step | First idea | Second |

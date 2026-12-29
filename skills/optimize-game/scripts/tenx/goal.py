@@ -31,7 +31,7 @@ this mistake is an agent that optimized cold launch when the user had complained
 - Frame cap: {cap}
 - Target: {target}
 
-{start}## Scoreboard
+{limited}{start}## Scoreboard
 1. `fps bench run {arg} --label baseline --scene "<the exact spot>"` after one throwaway warm-up lap. 3 runs.
 2. One change at a time, then `{prove}`.
 3. It only counts when that says **better**. "Feels smoother" does not count, and neither do generated frames
@@ -116,6 +116,16 @@ OWN = """\
 The user wants a new result, not the known one. Read the note all the same: what failed there needs a new reason before it is tried again.
 
 """
+LIMITED = """\
+## The machine is held at {limited}, on purpose
+The user wants it that way: it makes the target hard, and what is won there is won as quiet, cool and long on battery everywhere else. So:
+- Never ask to lift it, and never report it as the problem. Work saved per frame is the only way through.
+- The same limit on both sides of every comparison. `fps bench compare` says so when the card was allowed other watts.
+- The limit is the user's to set and to take away. You change no power plan, no fan mode and no driver setting.
+- Watts vary from one start of a game to the next: compare them in turns, `fps lab watts`. Tell what a frame costs in millijoules.
+- At the end, 3 runs a side with the limit and 3 without: at full power the same patch gives another number, and the user wants to know both.
+
+"""
 TARGET = """\
 ## It is for another machine: {name}
 {what}
@@ -151,7 +161,7 @@ def finished(scan: dict, chose: str, quality: str | None, patches: list[dict], f
 
 
 def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, limit: str | None, fps: str,
-          wiki: dict | None = None, wanted: float | None = None, quality: str | None = None, start: str = "", different: list[str] | None = None, target: dict | None = None) -> str:
+          wiki: dict | None = None, wanted: float | None = None, quality: str | None = None, start: str = "", different: list[str] | None = None, target: dict | None = None, limited: str = "") -> str:
     """`hw`: the machine it is for. `different`: how that one differs from the machine the known result comes from, and the ideas for it."""
     arg = argument(scan)
     ac = ", ".join(scan["anticheat"])
@@ -184,7 +194,7 @@ def brief(scan: dict, hw: dict, found: dict, complaint: str | None, times: str, 
     if found_keys:
         cap += f" In its config files: {found_keys}."
     begin = {"tuned": TUNED.format(arg=arg, different="\n".join(f"- {x}" for x in different or ["nothing special is known about it"])), "own": OWN}.get(start, "") + for_machine(target, arg)
-    return BRIEF.format(quality=_quality(quality), start=begin, benchmark=benchmark, cap=cap, target=(f"**{wanted:g} real fps**, the user's own number. " if wanted else "") + display.target(hw.get("displays") or [], scan.get("resolution") or []),
+    return BRIEF.format(limited=LIMITED.format(limited=limited) if limited else "", quality=_quality(quality), start=begin, benchmark=benchmark, cap=cap, target=(f"**{wanted:g} real fps**, the user's own number. " if wanted else "") + display.target(hw.get("displays") or [], scan.get("resolution") or []),
         name=scan["name"], times=times, permission=CAREFUL.format(ac=ac) if ac else BOLD,
         upper_rungs=UPPER_CAREFUL if ac else UPPER.format(arg=arg),
         prove=f"fps bench run {arg} --label <new>` and `fps bench compare {arg} baseline <new>" if ac else f"fps lab prove {arg} --name <idea> --flip <key> --scene \"<the spot>\" --same-picture", proof=proof + "\n" if proof else "", arg=arg, fps=fps,

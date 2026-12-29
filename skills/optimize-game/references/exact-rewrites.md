@@ -69,6 +69,17 @@ For the Windows lab, keep the hot function in a local static library with a C in
 
 Use an ordinary Python adapter for variable layouts or a GPU runner. Reset all state on every call. Optionally implement `traffic(data)` returning instrumented bytes read and written per call. JSON reports their means separately from timing. Leave unknown values absent. These are adapter counts, not hardware bandwidth. For scaling use separate one-, two- and four-worker adapters over the same data, then compare small and large workloads separately.
 
+## A shader inside the running game (Direct3D 11)
+
+`fps lab same "<game>" --shader <hash>` takes real draws of the running game, draws each one with the game's shader and with yours into copies of the same targets, and compares every byte of colour, depth and buffers. It answers in seconds and needs no adapter, so do it before `lab try`. Two controls run by themselves, and both must pass before the word IDENTICAL appears:
+
+1. **Does the draw change anything here?** A step that is not visible lets any two shaders pass. The answer is then `NOTHING DRAWN`: go where it shows.
+2. **Does the game's shader give the same output twice?** If not (`NOT REPEATABLE`), a difference means nothing. Capture the inputs and replay them instead.
+
+The third control is yours: **spoil your version on purpose once** (add 0.01 to its result) and see it fail. A check that never failed has not been checked.
+
+`IDENTICAL` covers the draws it saw. Repeat it with other lights, materials and settings, and each time you edit the shader. It is the evidence for choosing a candidate, not a replacement for `--exact`, which still asks for a matched rewrite project. `DIFFERENT` by at most 1/255 is rounding: visually equivalent, not exact.
+
 ## Reject mismatches before measuring the game
 
 ```

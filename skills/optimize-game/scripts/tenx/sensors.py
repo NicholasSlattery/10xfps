@@ -13,13 +13,13 @@ import sys
 import threading
 import time
 
-NV = ["utilization.gpu", "power.draw", "enforced.power.limit", "clocks.gr", "clocks.max.gr", "temperature.gpu", "memory.used", "memory.total",
+NV = ["utilization.encoder", "encoder.stats.sessionCount", "utilization.gpu", "power.draw", "enforced.power.limit", "clocks.gr", "clocks.max.gr", "temperature.gpu", "memory.used", "memory.total",
       "clocks_event_reasons.active"]
 REASONS = {0x4: "power limit", 0x8: "hardware slowdown", 0x20: "heat", 0x40: "heat (hardware)", 0x80: "power brake"}
 COUNTERS = {"cpu": r"\Processor Information(_Total)\% Processor Utility", "clock": r"\Processor Information(_Total)\% Processor Performance",
             "cores": r"\Processor Information(*)\% Processor Time", "zones": r"\Thermal Zone Information(*)\Temperature",
             "gpu3d": r"\GPU Engine(*engtype_3D)\Utilization Percentage", "disk": r"\PhysicalDisk(_Total)\% Idle Time",
-            "free_mb": r"\Memory\Available MBytes"}
+            "free_mb": r"\Memory\Available MBytes", "power": r"\Energy Meter(*)\Power"}
 
 
 class _Value(C.Structure):
@@ -28,6 +28,12 @@ class _Value(C.Structure):
 
 class _Item(C.Structure):
     _fields_ = [("name", C.c_wchar_p), ("v", _Value)]
+
+
+def package(meters: dict[str, float]) -> float | None:
+    """The whole processor's watts, from its own energy counter (Windows 11, no admin). Windows gives milliwatts, one meter per part of the chip."""
+    w = [v / 1000 for k, v in meters.items() if "PKG" in k.upper()]
+    return sum(w) if w and 0.5 < sum(w) < 1000 else None
 
 
 class Watch:
@@ -64,7 +70,7 @@ class Watch:
                         return float(int(x, 16)) if x.startswith("0x") else float(x)
                     except ValueError:
                         return None
-                self.nv.append(dict(zip(NV, map(num, p))))
+                self.nv.append({**dict(zip(NV, map(num, p))), "at": time.time()})
 
     def _windows(self):
         try:
@@ -92,7 +98,7 @@ class Watch:
                     continue
                 items = C.cast(buf, C.POINTER(_Item))
                 row[k] = {items[i].name: items[i].v.value for i in range(count.value) if items[i].v.status in (0, 1)}
-            self.rows.append(row)
+            self.rows.append({**row, "at": time.time()})
         pdh.PdhCloseQuery(q)
 
     def summary(self) -> dict:
@@ -103,6 +109,9 @@ class Watch:
 
         def mean(xs):
             return round(st.fmean(xs), 1) if xs else None
+        cpu_watts = [w for r in self.rows if (w := package(r.get("power") or {}))]
+        if cpu_watts:
+            out["cpu_watts"] = mean(cpu_watts)
         cores = [{n: v for n, v in r["cores"].items() if "_Total" not in n} for r in self.rows if r.get("cores")]
         if cores:
             each = {n: st.fmean([c.get(n, 0) for c in cores]) for n in set().union(*cores)}
@@ -126,7 +135,10 @@ class Watch:
             out["gpu"] = {"busy": mean(nv("utilization.gpu")), "watts": mean(nv("power.draw")), "watts_allowed": mean(nv("enforced.power.limit")),
                           "mhz": mean(nv("clocks.gr")), "mhz_max": mean(nv("clocks.max.gr")), "temp_c": [mean(nv("temperature.gpu")), max(nv("temperature.gpu"), default=None)],
                           "memory_mb": [max(nv("memory.used"), default=None), max(nv("memory.total"), default=None)],
-                          "held_back_by": {k: v for k, v in why.items() if v >= 0.05}}
+                          "held_back_by": {k: v for k, v in why.items() if v >= 0.05},
+                          "encoder": mean(nv("utilization.encoder")), "encoding": max(nv("encoder.stats.sessionCount"), default=None)}
+            if out.get("cpu_watts") and out["gpu"]["watts"]:
+                out["watts"] = round(out["cpu_watts"] + out["gpu"]["watts"], 1)
         else:
             load = [sum(r["gpu3d"].values()) for r in self.rows if r.get("gpu3d")]
             if load:
@@ -255,6 +267,10 @@ def describe(s: dict) -> str:
                  + (f", firmware sensor {c['zone_c'][0]} C (peak {c['zone_c'][1]})" if c.get("zone_c") else ", temperature not readable without a driver (HWiNFO shows it)"))
         if c["idle_threads"] >= c["threads"] / 4:
             idle.append(f"{c['idle_threads']} of {c['threads']} CPU threads: work on the main thread could move there")
+    if s.get("cpu_watts"):
+        L.append(f"Processor: {s['cpu_watts']:.0f} W" + (f", with the card {s['watts']:.0f} W" if s.get("watts") else ""))
+    if g.get("encoder") or g.get("encoding"):
+        L.append(f"  ! Something records or streams video with this card ({g.get('encoding') or 0:.0f} at work, encoder {g.get('encoder') or 0:.0f}% busy). It takes power and time from the game: both sides of a comparison need the same")
     if s.get("disk_busy") is not None:
         L.append(f"Disk {s['disk_busy']:.0f}% busy, at least {s.get('free_ram_mb', 0)} MB of memory free")
     L += ["Not used: " + "; ".join(idle)] if idle else []

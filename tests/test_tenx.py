@@ -12,14 +12,16 @@ import tempfile
 import time
 import unittest
 import zipfile
+from copy import deepcopy
 from contextlib import redirect_stderr, redirect_stdout
+from functools import lru_cache
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, choose, compact, crash, games, github, goal, gpu, kb, lab, launch, ledger, live, look, patch, pe, places, profile, ready, scan, sensors, storage, wiki, win  # noqa: E402
+from tenx import Fail, bench, caps, changes, choose, compact, crash, games, github, goal, gpu, hw, kb, lab, launch, ledger, live, look, patch, pe, places, profile, ready, ride, scan, sensors, storage, wiki, win  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -45,6 +47,9 @@ def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
     path.write_bytes(data.ljust(0x400, b"\0") + bytes(body))
 
 
+this_pc = lru_cache(hw.read)  # two seconds of PowerShell: once for all tests
+
+
 def cli(*args):
     out, err = io.StringIO(), io.StringIO()
     with redirect_stdout(out), redirect_stderr(err):
@@ -63,6 +68,9 @@ class Base(unittest.TestCase):
         offline = mock.patch.object(wiki, "_open", side_effect=Fail("offline"))
         offline.start()
         self.addCleanup(offline.stop)
+        machine = mock.patch.object(hw, "read", side_effect=lambda: deepcopy(this_pc()))
+        machine.start()
+        self.addCleanup(machine.stop)
 
     def scan(self, **kw):
         return scan.scan({"name": "Some Game", "path": str(self.game), "store": "folder", "appid": None, **kw})
@@ -120,6 +128,17 @@ class Scan(Base):
         self.assertLess(games.score("portal", "Balatro"), 0.6)
 
 
+    def test_engines_that_look_alike(self):
+        fake_exe(self.game / "Some.exe", ["d3d11.dll"])
+        (self.game / "sound.pck").write_bytes(b"AKPK" + bytes(20))  # sound banks, not Godot
+        self.assertNotEqual(self.scan()["engine"], "godot")
+        (self.game / "sound.pck").write_bytes(b"GDPC" + bytes(20))
+        self.assertEqual(self.scan()["engine"], "godot")
+        (self.game / "DATA/ALIENCONFIGS").mkdir(parents=True)
+        (self.game / "DATA/ALIENCONFIGS/ALIENCONFIG.XML").write_text("<x/>")
+        self.assertEqual(self.scan()["engine"], "cathode")
+
+
 class Goal(Base):
     def brief(self, anticheat):
         fake_exe(self.game / "Some.exe", ["d3d9.dll"])
@@ -129,6 +148,13 @@ class Goal(Base):
 
     def test_bold_without_anticheat(self):
         self.assertIn("Fix the code", self.brief([]))
+
+    def test_a_limit_the_user_wants_is_part_of_the_goal(self):
+        self.assertNotIn("on purpose", self.brief([]))
+        fake_exe(self.game / "Some.exe", ["d3d11.dll"])
+        self.assertEqual(cli("goal", str(self.game), "--fps", "120", "--limited-to", "30 W")[0], 0)
+        self.assertEqual(ledger.read("Some Game")["goal"]["limited"], "30 W")
+        self.assertIn("held at 30 W, on purpose", cli("goal", str(self.game))[1])  # said once, kept
 
     def test_careful_with_anticheat(self):
         text = self.brief(["BattlEye"])
@@ -181,6 +207,27 @@ class Bench(Base):
         self.assertEqual(bench.judge([60, 60.1, 60.2], [60.5, 60.6, 60.7], True)[0], "no change")  # apart but tiny
         self.assertEqual(bench.judge([60, 61], [90, 91], True)[0], "not enough runs")
         self.assertEqual(bench.judge([0, 0, 0], [0, 0, 0], False)[0], "no change")
+
+    def test_watts_are_told_apart_from_speed(self):
+        def power(label, fps, card, cpu, allowed, encoding=0):
+            for i in range(3):
+                load = {"cpu_watts": cpu, "gpu": {"watts": card, "watts_allowed": allowed, "encoding": encoding}, **({"watts": card + cpu} if cpu else {})}
+                bench.save("g", label, {"avg_fps": fps + i / 10, "low1_fps": fps / 2, "low01_fps": fps / 3, "hitches_per_min": 0, "limit": "gpu", "spots": [], "cap": None, "load": load}, "s")
+        power("a", 100, 60, 20, 80)
+        power("b", 200, 60, 20, 80)
+        power("c", 200, 60, 0, 30, 1)
+        r = bench.compare("g", "a", "b")
+        self.assertEqual([(x["before"], x["after"], x["verdict"]) for x in r["power"]][0], (80, 80, "no change"))
+        self.assertEqual(r["power"][1]["verdict"], "less")  # the same watts, half the energy a frame
+        self.assertFalse([x for x in r["notes"] if "MACHINE STATE" in x or "Video" in x])
+        r = bench.compare("g", "a", "c")
+        self.assertEqual(r["power"], [])  # card and processor on one side, the card alone on the other
+        self.assertEqual(len([x for x in r["notes"] if "MACHINE STATE" in x or "Video" in x]), 2)
+
+    def test_the_processors_own_meter(self):
+        self.assertEqual(sensors.package({"RAPL_Package0_PKG": 22000.0, "RAPL_Package0_PP0": 15000.0}), 22)
+        self.assertIsNone(sensors.package({"RAPL_Package0_PP0": 15000.0}))
+        self.assertIsNone(sensors.package({}))
 
     def test_noise_rarely_wins(self):
         rng = random.Random(1)
@@ -600,6 +647,18 @@ static void install(void) {""")
         self.assertGreater(worst(), 100)
         self.assertFalse((self.game / "fur-fix.log").exists())
 
+    def test_32_bit_code_ends_at_its_return(self):
+        code = bytes.fromhex("5589e58b45085dc3") + b"\xcc" * 8 + b"\x55" * 6000
+        m = mock.Mock(spec=profile.Module, base=0x400000)
+        m.read.side_effect = lambda at, n: code[at - 0x400000:][:n]
+        self.assertEqual(profile.Module.guess(m, 0), (0, 8))
+        try:
+            import capstone  # noqa: F401
+        except ImportError:
+            self.skipTest("no capstone")
+        r = {"functions": {"a.exe!f": {"code": code[:8].hex(), "rva": 0, "size": 8, "bits": 32, "hits": {"0x3": 5}}}}
+        self.assertIn("mov eax, dword ptr [ebp + 8]", profile.disassemble(r, "f"))
+
     def test_refused_with_anticheat(self):
         with self.assertRaisesRegex(Fail, "banned"):
             patch.new({"anticheat": ["BattlEye"], "name": "X"}, "abc")
@@ -649,6 +708,20 @@ class Books(Base):
         ledger.tried(self.name, "fog", "replace", self.lab_try("nothing", 0.0))
         self.assertTrue(self.check()["ok"])
         self.assertEqual(cli("report", str(self.game))[0], 0)
+
+    def test_a_number_that_was_there_already_is_no_result(self):
+        ledger.set_goal(self.name, "10x", "slow", None, False, 55)
+        r = self.check()
+        self.assertFalse(r["ok"])
+        self.assertIn("were there before anything was done", " ".join(r["done"]))
+        self.assertNotIn("Target reached", " ".join(r["done"]))
+
+    def test_ideas_only_the_lab_knows_are_counted(self):
+        self.lab_try("faster", 0.1, at="2999-01-01 00:00")
+        self.lab_try("never run", 0.0, at="2999-01-01 00:00")
+        self.assertIn("1 ideas measured (1 of them not in the books", ledger.status(self.name))
+        ledger.tried(self.name, "fog", "reuse", "lab:1")
+        self.assertNotIn("not in the books", ledger.status(self.name))
 
     def test_a_lab_win_is_not_a_proof(self):
         ledger.tried(self.name, "shadows", "", self.lab_try("nothing", 0.0, True))
@@ -1051,7 +1124,7 @@ class Lab(Base):
             self.skipTest("no C compiler")
         fake_exe(self.game / "Some.exe", ["d3d12.dll"])
         for bits in (64, 32):
-            for timer in (True, False) if bits == 64 else (False,):
+            for timer in ("d3d12", "d3d11", "") if bits == 64 else ("d3d11", ""):
                 scanned = {"name": "Some Game", "exe": str(self.game / "Some.exe"), "anticheat": [], "apis": ["d3d12"]}
                 where = self.tmp / f"{bits}{timer}"
                 self.assertTrue(lab._loader(where, scanned, "winmm", bits, timer).is_file())
@@ -1152,6 +1225,81 @@ class LabKeys(Base):
             lab.new(scan, timer=False)
         self.assertEqual(pushed, [None, Path("mine.dll")])
         self.assertEqual((where / "patch.c").read_text(), "mine")
+
+
+class Ride(Base):
+    """Several ideas in turns, a shader against the game's own, and watts."""
+
+    def setUp(self):
+        super().setUp()
+        (self.tmp / "patch.c").write_text('on("fog") on("sun")')
+        (self.tmp / "replace").mkdir()
+        (self.tmp / "replace/00000000000000aa.cso").write_bytes(b"x")
+
+    def test_each_idea_runs_on_a_side_of_its_own(self):
+        plan, items, keys = ride.ideas(self.tmp, ["thin: fog=2 shader:00000000000000aa", "no shadows: skip:4096x4096", "all: fog=1 sun=1 0x10:f=25,12.5"], {"sun": "3"})
+        self.assertEqual(items, ["p fog 0 2 0 1", "r 00000000000000aa 0 1 0 0", "s 4096x4096 0 0 1 0", "p sun 3 3 3 1", "m 0x10 f 25 25 25 12.5"])
+        self.assertEqual(([x["what"] for x in plan], [x["free"] for x in plan], keys), (["thin", "no shadows", "all"], [False, True, False], ["fog", "sun"]))
+        for bad in ([], ["fog"] * 6, ["a: fog", "A: sun"], ["x: nothere=1"], ["x: 0x10:f=1"]):
+            with self.assertRaises(Fail):
+                ride.ideas(self.tmp, bad, {})
+
+    def rows(self, ms, rounds=24):
+        out, now = [["C", "7", "abc"]], 0.0
+        for i in range(rounds):
+            for side in range(len(ms)) if i % 2 == 0 else reversed(range(len(ms))):
+                cost = 16 * ms[side](i / rounds) if callable(ms[side]) else 16 * ms[side]
+                now += cost
+                out += [["H", str(now), "1", "7", "abc"], ["B", "7", "abc", str(side), "16", str(cost), "12"]]
+        return out
+
+    def test_an_idea_can_win_in_one_part_of_the_way_only(self):
+        got = ride.timed(self.rows([10, 8, lambda t: 10 if t < 0.5 else 5]), 7, "abc")
+        self.assertEqual(len(got), 72)
+        parts = ride.by_part(got, 3, 2)
+        self.assertEqual([round(p["sides"][1]["gain"], 2) for p in parts], [0.25, 0.25])
+        self.assertLess(parts[0]["sides"][2]["gain"], 0.2)
+        self.assertGreater(parts[1]["sides"][2]["gain"], 0.8)
+        self.assertEqual(ride.timed(self.rows([10, 8]), 8, "abc"), [])
+
+    def test_never_reached_is_said_for_each_idea(self):
+        rows = [["K", "abc", "fog", "0", "5", "0"], ["C", "7", "abc"], ["z", "abc", "fog", "0", "5", "0"], ["n", "7", "40", "0", "40", "0", "0", "0", "0"]]
+        self.assertFalse(ride._reached(rows, 7, "abc", 1, {"keys": ["fog"], "drawn": False}))
+        self.assertTrue(ride._reached(rows, 7, "abc", 1, {"keys": [], "drawn": True}))
+        self.assertFalse(ride._reached(rows, 7, "abc", 2, {"keys": [], "drawn": True}))
+        self.assertIsNone(ride._reached(rows[:2], 7, "abc", 1, {"keys": ["fog"], "drawn": True}))
+
+    def test_two_controls_before_a_shader_counts_as_the_same(self):
+        def v(touched, unsteady=0, differs=0, worst=0.0, draw=0):
+            return ["V", "7", "aa", str(draw), "c", "64", "64", "28", "4096", str(touched), str(unsteady), str(differs), str(worst)]
+        for rows, verdict in (([v(4000), v(0, draw=1)], "identical"), ([v(4000, differs=3, worst=0.003)], "different"), ([v(0), v(0, draw=1)], "nothing drawn"),
+                              ([v(4000, unsteady=2, differs=9)], "not repeatable"), ([], "not seen"), ([["V", "7", "aa", "cannot", "too", "big"]], "cannot")):
+            r = ride.weigh(rows, 7)
+            self.assertEqual(r["verdict"], verdict)
+            self.assertEqual("says NOTHING" in ride.describe_same(r), verdict not in ("identical", "different"))
+        self.assertEqual(ride.weigh([v(4000), v(0, draw=1)], 7)["useful"], 1)
+        self.assertEqual(ride.weigh([v(4000)], 8)["verdict"], "not seen")
+        self.assertIn("rounding", ride.describe_same(ride.weigh([v(4000, differs=3, worst=0.003)], 7)))
+
+    def test_watts_from_neighbouring_turns(self):
+        turns = [{"side": s, "fps": 100 * (1 + s), "card": 60 + i, "cpu": None, "total": None, "mj": (60 + i) * 10 / (1 + s)} for i, s in enumerate((0, 1, 1, 0, 0, 1, 1, 0))]  # it heats up all the time
+        r = {x["what"]: x for x in ride.settle(turns)["rows"]}
+        self.assertEqual(r["W, graphics card"]["verdict"], "no clear difference")
+        self.assertEqual((r["fps"]["verdict"], r["mJ a frame"]["verdict"]), ("more", "less"))
+        self.assertEqual(ride.settle(turns[:4])["rows"][0]["verdict"], "too few turns")
+
+    def test_the_timer_fits_the_game(self):
+        for sure, maybe, bits, timer in ((["d3d12"], [], 64, "d3d12"), (["d3d11", "d3d12"], [], 64, "d3d12"), (["d3d11"], [], 32, "d3d11"), (["d3d12"], [], 32, ""), (["d3d9"], ["d3d11"], 32, ""), ([], ["d3d11"], 64, "d3d11"), (["vulkan"], [], 64, "")):
+            self.assertEqual(patch.timer_for({"apis": sure, "apis_possible": maybe}, bits), timer, (sure, maybe, bits))
+        self.assertEqual([lab._timer({"timer": x}) for x in (True, False, None, "d3d11")], ["d3d12", "", "", "d3d11"])
+
+    def test_changed_shaders_know_their_direct3d(self):
+        patch.write_shaders(self.tmp, [("fog", "00000000000000aa", b"ab")], api="d3d11")
+        self.assertTrue((self.tmp / "shaders.inc").read_text().startswith(patch.ELEVEN))
+        patch.write_shaders(self.tmp, [("fog", "00000000000000aa", b"ab")])
+        self.assertFalse((self.tmp / "shaders.inc").read_text().startswith(patch.ELEVEN))
+        with self.assertRaisesRegex(Fail, "Direct3D 12"):
+            patch.write_shaders(self.tmp, [("fog", "00000000000000aa", b"ab")], {"00000000000000aa": 1}, "d3d11")
 
 
 class LabGuards(Base):

@@ -254,6 +254,28 @@ def same_place(game: str, built_in: str, real: str) -> dict:
     return {"built_in": built_in, "real": real, "fps": [round(fa, 1), round(fb, 1)], "limit": [sorted(la), sorted(lb)], "off": round(off, 3), "ok": ok}
 
 
+def _power(a: list[dict], b: list[dict]) -> list[dict]:
+    """Watts, and energy for one frame. Apart from the other rows: fewer watts are no speed, and from one start of a game to the next they vary a lot."""
+    def of(runs, what):
+        out = []
+        for r in runs:
+            load = r.get("load") or {}
+            w = load.get("watts") or (load.get("gpu") or {}).get("watts")
+            if w and r["avg_fps"]:
+                out.append(w if what == "w" else 1000 * w / r["avg_fps"])
+        return out if len(out) == len(runs) else []
+    both = all((r.get("load") or {}).get("watts") for r in a + b)
+    if not both and any((r.get("load") or {}).get("watts") for r in a + b):
+        return []
+    rows = []
+    for what, name in (("w", "Watts, card and processor" if both else "Watts, card only"), ("mj", "Millijoules a frame")):
+        va, vb = of(a, what), of(b, what)
+        if va and vb:
+            verdict, change = judge(va, vb, False)
+            rows.append({"metric": name, "before": round(st.fmean(va), 1), "after": round(st.fmean(vb), 1), "change": change, "verdict": {"better": "less", "worse": "more"}.get(verdict, verdict)})
+    return rows
+
+
 def compare(game: str, before: str, after: str) -> dict:
     a, b = read(game, before), read(game, after)
     notes = []
@@ -286,7 +308,13 @@ def compare(game: str, before: str, after: str) -> dict:
         notes.append(f"Capped at {', '.join(str(c) for c in sorted(capped))} fps: average fps says nothing here. "
                      "Ask the user about the cap (fps kb show beat-the-cap).")
     notes += extra
+    power = _power(a["runs"], b["runs"])
+    allowed = [{round(w) for r in x["runs"] if (w := ((r.get("load") or {}).get("gpu") or {}).get("watts_allowed"))} for x in (a, b)]
+    if all(allowed) and abs(st.fmean(allowed[0]) - st.fmean(allowed[1])) > 0.05 * st.fmean(allowed[0]):
+        notes.append(f"NOT THE SAME MACHINE STATE: the card was allowed {st.fmean(allowed[0]):.0f} W before and {st.fmean(allowed[1]):.0f} W after (power plan, charger, the laptop's fan or performance mode). Record both sides in the same mode.")
+    if any(((r.get("load") or {}).get("gpu") or {}).get("encoding") for r in a["runs"]) != any(((r.get("load") or {}).get("gpu") or {}).get("encoding") for r in b["runs"]):
+        notes.append("Video was recorded or streamed on one side only. Record both sides the same way.")
     if any(r.get("generated_frames_ignored") for x in (a, b) for r in x["runs"]):
         notes.append("Generated frames were left out: these are frames the game really rendered.")
     return {"game": game, "scene": a.get("scene"), "before": before, "after": after, "on": a.get("on", ""), "runs": [len(a["runs"]), len(b["runs"])],
-            "rows": rows, "limit_before": sorted(la), "limit_after": sorted(lb), "notes": notes}
+            "rows": rows, "power": power, "limit_before": sorted(la), "limit_after": sorted(lb), "notes": notes}
