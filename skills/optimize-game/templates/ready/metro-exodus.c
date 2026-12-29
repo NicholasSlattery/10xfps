@@ -35,6 +35,9 @@
  * ini: even_frames=0
  * ini: ; a frame that comes earlier than this share (in %) of the usual time after the last one waits for it: 97 was tried, 0 = off (counts from the start of the game)
  * ini: pace=0
+ * ini: ; these count from the start of the game, all others within a second
+ * ini: [start]
+ * ini: keys=light_half even_frames engine_tsr pace
  *
  * ---- Metro Exodus Enhanced Edition: the far zones of the sun shadow take turns ----
  * The engine draws the landscape into a 4096 x 4096 shadow sheet with four zones (0 to 5, 15, 45 and 300 m) and does all four again

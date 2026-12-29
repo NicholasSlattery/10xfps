@@ -50,7 +50,7 @@ Metro: Last Light's PhysX scene and it would still crawl: the picture was never 
 When all else is quiet, ask the questions that sound stupid: Why does this run at all? Why on this thread? Who else solved it, and in what year? What if I delete
 this DLL's job and do it myself in 200 lines? What would the game's own developers have thrown out with one more year?
 
-**Sometimes the one broken thing is a habit.** In Alien: Isolation no single step gave more than about 2 ms, yet the sum took the game's own benchmark from 148.5 to 213.3 fps (3 runs a side). The same careless
+**Sometimes the one broken thing is a habit.** In Alien: Isolation no single step gave more than about 2 ms, yet the sum took the game's own benchmark from 148.5 to 213.3 fps (3 runs a side; +10 to +29% in real play). The same careless
 shadow filter sat in 80 shaders. So when one cure works, ask at once: where else does this game do that? `wasted-graphics-work.md` lists the usual habits.
 
 ## Shrink the machine
@@ -58,7 +58,7 @@ shadow filter sat in 80 shaders. So when one cure works, ask at once: where else
 A goal that is reached before you start makes nobody inventive. Alien: Isolation ran at 148 fps at the highest settings, and the user wanted 120. So they made it hard from the other side: **120 fps, highest settings, with
 the graphics card held at about 30 W.** That is as delusional as "10x", and better in one way: more hardware cannot answer it, only less work a frame can.
 
-It went from 83 to 120 fps there (+45%; one start without the patch, two with it, so seen, not proven). The same patch at full power: +44%, 3 runs a side, at the same watts. What was won in the small machine counts in the big one,
+It went from 83 to 120 fps there (+45%; one start without the patch, two with it, so seen, not proven). The same patch at full power: +44% in that benchmark, 3 runs a side, at the same watts, and +10 to +29% in real play. What was won in the small machine counts in the big one,
 as frames or as silence.
 
 - **The user names the limit and sets it**, with the power mode of their laptop or its maker's tool: `fps goal "<game>" --fps 120 --limited-to "30 W"`. You offer it when `goal` or `quit-check` says the number was there already. You do not
@@ -83,7 +83,7 @@ So the question is asked by a command. `fps quit-check` reads the books, not you
 - Does an idea still wait in the queue?
 - Was every lab win proven, or dropped? A proof of four changes at once belongs to the four together. Each step gets only what its own change gave alone.
 - Is the winner installed, and did the game run with it once?
-- Are the same-spot hitches gone? Was the built-in benchmark checked against the real game?
+- Are the same-spot hitches gone? Was the built-in benchmark checked against a recording of real play (`fps session against`)?
 
 A full screen (the refresh rate) is a milestone. Tell the user the moment you reach it, they may say that is enough. If they do not, the goal is still 10x: the worst places,
 heat and noise all live from headroom. Both numbers are in every status, so that nobody quietly swaps the big one for the small one.

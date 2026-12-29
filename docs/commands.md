@@ -24,6 +24,9 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `lab spot` `lab set` `lab ceiling` | save the place where everything is measured; hold a value, such as the game's clock; leave out the dearest graphics steps all at once |
 | `price` `tried` | what every step of a frame costs in milliseconds (graphics card: Direct3D 11 and 12), and what was tried on it |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
+| `session ready / record / show / against / turns` | records real play: where it is slow, what is dear there, and whether a benchmark draws the same thing. `turns` switches a finished patch on and off while you play and says what it gives |
+| `scene record / write / check / play / saves` | [a benchmark of your own](../skills/optimize-game/references/own-benchmark.md): you play a short way once, and it plays itself again, the same way, as often as needed. Copies your saves first |
+| `keys` | the switches of an installed patch, and what each does; `<key>=0` turns one off, also while the game runs |
 | `launch` `stop` | start the game through its own store, so that it is signed in; ask it to close politely |
 | `live` `code` `shader` `gpu` | list a game's hidden settings and names, find a value in memory, read a function or a shader, build your own version of it, show one frame in order |
 | `crash` `shots` | what crashed, where, and was it our patch; pictures of the running game |

@@ -21,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, choose, compact, crash, games, github, goal, gpu, hw, kb, lab, launch, ledger, live, look, patch, pe, places, profile, ready, ride, scan, sensors, storage, wiki, win  # noqa: E402
+from tenx import Fail, bench, caps, changes, choose, compact, crash, games, github, goal, gpu, hands, hw, kb, lab, launch, ledger, live, look, patch, pe, places, profile, ready, ride, scan, scene, sensors, session, storage, switch, wiki, win  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -1777,6 +1777,239 @@ class Choice(Base):
         self.assertIn("light_half=0", ini)
         self.assertNotIn(str(self.tmp)[3:], ini)  # no folder of this PC travels along
         self.assertEqual([p.name for p in self.game.iterdir()], ["MetroExodus.exe"])
+
+
+class Hands(Base):
+    def test_steps(self):
+        p = hands.parse(["key:enter", "wait:1", "hold:w+shift:2", "look:901:-7:0.4", "click:left:0.5,0.4", "wheel:-1"])
+        moves = [e for e in p["events"] if e[1] == "m"]
+        self.assertEqual((sum(e[2] for e in moves), sum(e[3] for e in moves)), (901, -7))  # nothing is lost to rounding
+        self.assertEqual([e[1:] for e in p["events"] if e[1] in "cw"], [["c", 0.5, 0.4], ["w", -120]])
+        down = [e[2] for e in p["events"] if e[1] == "k" and not e[3]]
+        self.assertEqual(sorted(down), sorted(e[2] for e in p["events"] if e[1] == "k" and e[3]))  # every key is let go
+        self.assertEqual([e[0] for e in p["events"]], sorted(e[0] for e in p["events"]))
+        for bad in ("key:nope", "hold:w", "wait:x", "look:1", "click:left:0.5", "jump", "wait:900", "look:nan:0"):
+            with self.subTest(bad), self.assertRaises(Fail):
+                hands.parse([bad])
+
+    def test_what_windows_says(self):
+        def key(code, flags, vk=65, device=7):
+            return struct.pack("<IIQQ", 1, 40, device, 0) + struct.pack("<4HII", code, flags, 0, vk, 0, 0)
+
+        def mouse(flags=0, buttons=0, data=0, x=0, y=0):
+            return struct.pack("<IIQQ", 0, 48, 7, 0) + struct.pack("<HxxHHIiiI", flags, buttons, data, 0, x, y, 0)
+        self.assertEqual(hands.decode(key(0x11, 0), True), (True, [["k", 0x11, 0]]))
+        self.assertEqual(hands.decode(key(0x48, 3), True), (True, [["k", 0x148, 1]]))  # an arrow key, let go
+        self.assertEqual(hands.decode(key(0x11, 0, device=0), True)[0], False)  # sent by a program
+        self.assertEqual(hands.decode(key(0x2A, 2), True)[1], [])  # a shift that nobody pressed
+        self.assertEqual(hands.decode(mouse(x=5, y=-3), True)[1], [["m", 5, -3]])
+        self.assertEqual(hands.decode(mouse(buttons=0x404, data=0xFF88), True)[1], [["b", 1, 0], ["w", -120]])
+        self.assertEqual(hands.decode(mouse(flags=1, x=500, y=500), True)[1], [])  # a place, not a movement
+        self.assertEqual(hands.decode(b"short", True), (False, []))
+
+    def test_the_notebook_hears_the_game_only(self):
+        n, w = hands.Notebook("f8"), hands.KEYS["w"]
+        n.hear(0.5, True, ["k", hands.KEYS["a"], 0])  # typed somewhere else
+        n.front(True, 1.0)
+        n.hear(1.1, True, ["k", hands.KEYS["a"], 1])  # let go here, pressed elsewhere
+        n.hear(1.5, True, ["k", w, 0])
+        for t in (2.0, 2.1):
+            n.hear(t, True, ["k", hands.KEYS["f8"], 0])  # held: one mark, not two
+        n.hear(2.2, True, ["k", hands.KEYS["f8"], 1])
+        n.hear(2.5, True, ["k", w, 0])  # the keyboard repeats
+        n.hear(3.0, True, ["m", 1, 1])
+        n.hear(3.001, True, ["m", 2, 3])
+        n.front(False, 4.0)  # alt-tab with w held
+        n.hear(4.5, True, ["k", w, 0])
+        self.assertEqual(n.marks, [2.0])
+        self.assertEqual(n.events, [[1.5, "k", w, 0], [3.0, "m", 3, 4], [4.0, "k", w, 1]])
+        part = n.between(2.0, 3.5)
+        self.assertEqual(part["events"], [[0.0, "k", w, 0], [1.0, "m", 3, 4], [1.5, "k", w, 1]])  # held from before, let go at its end
+
+
+class OwnBenchmark(Base):
+    A, B = [0, 200] * 32, [200, 0] * 32
+
+    def test_a_press_that_belongs_to_a_screen(self):
+        still = [(t / 2, self.A) for t in range(12)]
+        events = hands.parse(["wait:2", "key:enter", "wait:2", "hold:w:1"])["events"]
+        self.assertEqual([i for i, _ in scene.waits(events, still)], [0, 2])
+        self.assertEqual(scene.waits(events, [(t, self.A if i % 2 else self.B) for i, (t, _) in enumerate(still)]), [])  # everything moves: the clock decides
+        walk = hands.parse(["wait:2", "hold:w:3"])["events"] + [[3.0, "k", 0x12, 0], [3.1, "k", 0x12, 1]]
+        self.assertEqual([i for i, _ in scene.waits(sorted(walk), still)], [0])  # not in the middle of a walk
+
+    def test_did_it_go_the_same_way(self):
+        first = [[t, scene._hex(self.A)] for t in (0.0, 5.0, 10.0, 15.0)]
+        self.assertTrue(scene.compare(first, [(t + 0.3, self.A) for t in (0, 5, 10, 15)])["same"])
+        self.assertTrue(scene.compare(first, [(0, self.A), (5, self.B), (10, self.A), (15, self.A)])["same"])  # somebody walked past
+        self.assertFalse(scene.compare(first, [(0, self.A), (5, self.B), (10, self.B), (15, self.A)])["same"])
+        self.assertFalse(scene.compare(first, [])["same"])
+
+    def test_written_and_read_again(self):
+        s = scene.write("Some Game", "g.exe", "corridor", "the first save, the corridor behind the door", ["key:enter"], ["hold:w:6"], [])
+        self.assertEqual((s["version"], scene.names("Some Game")), (1, ["corridor"]))
+        again = scene.write("Some Game", "g.exe", "corridor", "the first save, the corridor behind the door", [], ["hold:w:7"], [])
+        self.assertNotEqual(scene.label(s), scene.label(again))  # runs of another version are another thing
+        for name, text, run in (("../x", "long enough text", ["wait:9"]), ("x", "short", ["wait:9"]), ("x", "long enough text", ["wait:2"])):
+            with self.subTest(name), self.assertRaises(Fail):
+                scene.write("Some Game", "g.exe", name, text, [], run, [])
+
+    def test_no_keys_into_a_game_with_anticheat(self):
+        with self.assertRaisesRegex(Fail, "Refused"):
+            scene.guard({"name": "G", "exe": "g.exe", "anticheat": ["BattlEye"]})
+        with self.assertRaisesRegex(Fail, "Refused"):
+            scene.allowed({"name": "G", "exe": "g.exe", "anticheat": ["EAC"]})
+
+    def test_saves_come_back(self):
+        d = self.tmp / "saves"
+        d.mkdir()
+        (d / "one.sav").write_bytes(b"first")
+        clock = iter(f"2026010{i}-000000" for i in range(1, 10))
+        with mock.patch.object(scene.time, "strftime", side_effect=lambda *_: next(clock)):
+            first = scene.back_up("Some Game", [d])
+            self.assertEqual(scene.changed_saves(first["zip"]), [])
+            for i in range(6):
+                (d / "one.sav").write_bytes(b"later" * (i + 2))
+                scene.back_up("Some Game", [d])
+            there = sorted(p.stem for p in Path(first["zip"]).parent.glob("*.zip"))
+            self.assertEqual((len(there), there[0]), (6, "20260101-000000"))  # the one from before any program played always stays
+            self.assertEqual(len(scene.changed_saves(first["zip"])), 1)
+            with mock.patch.object(win, "is_running", return_value=True), self.assertRaisesRegex(Fail, "Close"):
+                scene.put_back("Some Game", "g.exe")
+            with mock.patch.object(win, "is_running", return_value=False):
+                r = scene.put_back("Some Game", "g.exe", "20260101-000000")
+        self.assertEqual((d / "one.sav").read_bytes(), b"first")
+        with zipfile.ZipFile(r["before"]) as z:  # and what was there is not lost either
+            self.assertEqual(z.read(next(n for n in z.namelist() if n.endswith("one.sav"))), b"later" * 7)
+
+    def test_a_copy_that_points_elsewhere_is_not_put_back(self):
+        d, evil = self.tmp / "saves", self.tmp / "evil.dll"
+        d.mkdir()
+        where = scene.folder("Some Game") / "saves"
+        where.mkdir(parents=True)
+        with zipfile.ZipFile(where / "20260101-000000.zip", "w") as z:
+            z.writestr("listing.json", json.dumps({"files": {str(evil): [1, 1]}, "folders": [str(d)]}))
+            z.writestr(str(evil).replace(":", "", 1).replace("\\", "/").lstrip("/"), "x")
+        with mock.patch.object(win, "is_running", return_value=False), self.assertRaisesRegex(Fail, "outside"):
+            scene.put_back("Some Game", "g.exe")
+        self.assertFalse(evil.exists())
+
+
+class Session(Base):
+    def made(self):
+        """A minute: 10 s menu, 25 s fast street, 10 s slow square with a step of its own, a loading screen, and 10 s behind another window."""
+        frames = [5.0] * 2000 + [10.0] * 2500 + [25.0] * 399 + [25.0 + 60] + [2500.0, 2500.0] + [10.0] * 1000
+        marks = [(t / 2, t < 100, t < 20) for t in range(120)]
+        street, square = {"a": 6.0, "b": 2.0}, {"a": 6.0, "b": 2.0, "smoke": 12.0}
+        line = [{"frames": 9, "steps": square if 7 <= i < 9 else street} for i in range(12)]
+        return session.digest(frames, marks, line, [(12.0, "0000.png", []), (37.0, "0001.png", [])])
+
+    def test_what_was_what(self):
+        r = self.made()
+        self.assertEqual([p["what"] for p in r["parts"]][:11], ["menu"] * 2 + ["play"] * 7 + ["loading", "away"])
+        self.assertEqual((r["slowest"][0], r["parts"][7]["picture"]), (40, "0001.png"))  # the piece with the hitch in it
+        self.assertLess(r["play_seconds"], 40)
+        self.assertEqual(sum(p.get("hitches", 0) for p in r["parts"] if p["what"] == "play"), 1)
+
+    def test_what_a_benchmark_should_contain(self):
+        why = [x["why"] for x in self.made()["scenes"]]
+        self.assertIn("slowest", why[0])
+        self.assertTrue(any("ordinary" in x for x in why))
+        parts = [{"at": i * 5, "what": "play", "fps": 100 + i, "steps": {"a": 5.0, **({"mirror": 1.0} if i == 9 else {})}} for i in range(12)]
+        self.assertIn(45, [x["at"] for x in session.cover(parts, {})])  # not slow, but nowhere else
+
+    def test_only_menus_are_no_play(self):
+        with self.assertRaisesRegex(Fail, "no real play"):
+            session.digest([10.0] * 3000, [(t / 2, t % 2 == 0, True) for t in range(60)], [], [])
+
+    def test_a_long_evening_does_not_take_a_long_evening(self):
+        begin = time.time()
+        session.digest([0.25] * 200_000, [(t / 2, True, False) for t in range(100)], [], [])
+        self.assertLess(time.time() - begin, 15)
+
+
+class SameWork(Base):
+    def test_time_line_and_pieces(self):
+        d = storage.home() / "gpu/t"
+        d.mkdir(parents=True)
+        L = ["K 0 0 draw a", "K 1 0 draw b"]
+        for i in range(10):
+            L += [f"X {1 if i >= 2 else 0} 0", f"S {i * 2} 10 100 100 0 0 0", f"T 0 {1000 * (i + 1)} 5 5 0"] if i in (0, 2) else [f"S {i * 2} 10 100 100 0 0 0", f"T 0 {1000 * (i + 1)} 5 5 0"]
+        (d / "gpu-steps.txt").write_text("\n".join(L) + "\n", "utf-8")
+        t = gpu.timeline(str(d / "gpu-steps.txt"), 1, 4.0)
+        self.assertEqual([p["frames"] for p in t], [20] * 4)
+        self.assertEqual([len(p["steps"]) for p in t], [1] * 4)
+        self.assertLess(*(next(iter(t[i]["steps"].values())) for i in (0, 3)))
+
+    def test_how_much_is_the_same_work(self):
+        a = {"light": 0.5, "shadow": 0.3, "smoke": 0.2}
+        self.assertEqual(gpu.mix(a, a)["same"], 1.0)
+        m = gpu.mix(a, {"light": 0.6, "shadow": 0.4})
+        self.assertEqual((m["same"], [k for k, _ in m["only_a"]]), (0.8, ["smoke"]))
+        self.assertEqual(gpu.shares({"x": 3.0, "y": 1.0}), {"x": 0.75, "y": 0.25})
+
+    def test_a_benchmark_that_draws_something_else(self):
+        run = {"avg_fps": 100.0, "limit": "gpu"}
+        books = {"built": {"runs": [{**run, "drawn": {"effect": 0.7, "light": 0.3}}]}, "real": {"runs": [{**run, "drawn": {"light": 0.9, "shadow": 0.1}}]},
+                 "blind": {"runs": [run]}}
+        with mock.patch.object(bench, "read", side_effect=lambda game, label: books[label]):
+            r = bench.same_place("G", "built", "real")
+            self.assertFalse(r["ok"])  # the same frame rate, and still another picture
+            self.assertIn("ANOTHER PICTURE", "\n".join(bench.describe_same(r)))
+            self.assertIn("Not known", "\n".join(bench.describe_same(bench.same_place("G", "built", "blind"))))
+            self.assertTrue(bench.same_place("G", "real", "real")["ok"])
+
+
+class Switches(Base):
+    INI = "; about the whole patch\r\n[patches]\r\n; about lights\r\n; and more\r\nlights=1\r\n; about flip\r\nflip=1\r\npace=0\r\n[start]\r\nkeys=flip pace\r\n"
+
+    def ini(self, name="p.ini", text=INI):
+        p = self.tmp / name
+        p.write_bytes(text.encode())
+        return p
+
+    def test_keys_and_what_they_do(self):
+        k = switch.keys(self.ini())
+        self.assertEqual([(x["key"], x["value"], x["start"]) for x in k], [("lights", "1", False), ("flip", "1", True), ("pace", "0", True)])
+        self.assertEqual(k[1]["what"], "about flip")
+        first = switch.keys(self.ini("q.ini", "[patches]\n; Some Game: less work\n; about lights\nlights=1\n"))
+        self.assertEqual(first[0]["what"], "about lights")  # not the headline
+
+    def test_only_numbers_only_keys_that_are_there(self):
+        p = self.ini()
+        switch.write(p, {"lights": "0"})
+        self.assertEqual(p.read_bytes().decode(), self.INI.replace("lights=1", "lights=0"))
+        for bad in ({"nope": "1"}, {"lights": "1\n[x]"}, {"lights": ""}):
+            with self.subTest(bad), self.assertRaises(Fail):
+                switch.write(p, bad)
+
+    def test_the_ready_patches_name_their_late_keys(self):
+        for name, late in (("alien-isolation", {"flip"}), ("metro-exodus", {"light_half", "even_frames", "engine_tsr", "pace"})):
+            text = (ROOT / f"skills/optimize-game/templates/ready/{name}.c").read_text("utf-8")
+            p = self.ini(f"{name}.ini", "[patches]\n" + "".join(x + "\n" for x in re.findall(r"^ \* ini: ?(.*)$", text, re.M)))
+            k = switch.keys(p)
+            self.assertEqual({x["key"] for x in k if x["start"]}, late)
+            self.assertTrue(all(x["what"] for x in k))
+        self.assertIn(switch.LIVE, (ROOT / "skills/optimize-game/templates/tenx.h").read_text("utf-8"))
+
+    def test_a_cut_off_comparison_is_healed(self):
+        p = self.ini(text=self.INI.replace("lights=1", "lights=0"))
+        m = switch._mark()
+        m.parent.mkdir(parents=True)
+        m.write_text(json.dumps({"ini": str(p), "values": {"lights": "1"}}), "utf-8")
+        switch.heal()
+        self.assertEqual((p.read_bytes().decode(), m.exists()), (self.INI, False))
+
+    def test_only_whole_pairs_count(self):
+        def turn(i, good=True, arrow=False):
+            side = (i + 1) // 2 % 2
+            return {"side": side, "frames": 720 if side else 600, "ms": 6000.0 + i, "good": good, "arrow": arrow}
+        r = switch.weigh([turn(i, arrow=i == 3) for i in range(16)])
+        self.assertEqual((r["left_out"], r["sides"][1]["verdict"]), (1, "faster"))
+        self.assertAlmostEqual(r["sides"][1]["gain"], 0.2, 1)
+        with self.assertRaisesRegex(Fail, "count"):
+            switch.weigh([turn(i, good=i > 7) for i in range(12)])
+        self.assertEqual(switch.weigh([turn(i, arrow=True) for i in range(12)])["left_out"], 0)  # a game that always shows its arrow
 
 
 class Storage(Modded):

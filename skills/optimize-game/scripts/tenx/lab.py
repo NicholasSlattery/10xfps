@@ -11,6 +11,8 @@ import os
 import re
 import shutil
 import statistics as st
+import sys
+import threading
 import time
 from pathlib import Path
 
@@ -403,8 +405,9 @@ def attempt(game: str, what: str, seconds: float = 20, step: str = "", cure: str
     return out
 
 
-def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: list[str], side: int, seconds: float, frames: list | None = None) -> dict:
-    """One run: every frame's time while one side is held. The lab counts the frames itself, so Windows' recording permission is not needed."""
+def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: list[str], side: int, seconds: float, frames: list | None = None, during=None) -> dict:
+    """One run: every frame's time while one side is held. The lab counts the frames itself, so Windows' recording permission is not needed.
+    `during`: what goes on meanwhile, for example a scene that plays itself. The run is as long as that takes."""
     number = state(s["game"]).get("last", 0) + 1
     keep(s["game"], {**state(s["game"]), "last": number})
     csv = where / f"frames-{number}.csv"
@@ -418,7 +421,7 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
     push(where, number, items, dll, s["set"], hold=side, record=number)
     try:
         with sensors.Watch() as load:
-            dog.sleep(seconds)
+            during() if during else dog.sleep(seconds)
     finally:
         push(where, 0, [], dll, s["set"])
     _wait(where, dog, lambda _: True if csv.is_file() and csv.read_text("utf-8", "replace").rstrip().endswith("// complete") else None, 8, "The lab did not finish the recording.")
@@ -437,6 +440,11 @@ def _measure(s: dict, where: Path, dog: win.Watchdog, dll: Path | None, items: l
             m["limit"] = "cap-or-wait" if m["cap"] else "gpu" if m["gpu_busy"] >= 0.9 else "unknown"
         except (Fail, IndexError):
             pass
+    if s["timer"]:
+        try:
+            m["drawn"] = gpu.drawn(gpu.read(str(where / "gpu-steps.txt"), trial=number, detail=True))
+        except Fail:
+            pass
     m["trial"], m["load"] = number, load.summary()
     return m
 
@@ -447,7 +455,7 @@ def held(s: dict, where: Path) -> list[str]:
     return ["lab"] + [f"{k}={v}{b}" for k, v in s["set"].items()] + [f"{at} held at {v.split()[1]}" for at, v in s.get("hold", {}).items()]
 
 
-def run(game: str, seconds: float, delay: float, focus: bool) -> dict:
+def run(game: str, seconds: float, delay: float, focus: bool, during=None) -> dict:
     """`bench run` with the lab in the game."""
     s, where = state(game), folder(game)
     connect(s, where)
@@ -455,7 +463,7 @@ def run(game: str, seconds: float, delay: float, focus: bool) -> dict:
     with win.Watchdog(s["exe"], False) as dog:
         dog.sleep(delay)
         dog.focus = focus
-        m = _measure(s, where, dog, dll, [], 0, seconds)
+        m = _measure(s, where, dog, dll, [], 0, seconds, during=during)
         m.pop("trial")
         return m
 
@@ -531,9 +539,9 @@ def describe_tour(r: dict) -> str:
     return "\n".join(L + ["Work where it is slowest: let the user go there, and save it with `fps lab spot`. Prove the result there and in one more place."])
 
 
-def prove(game: str, name: str, runs: int, seconds: float, installed: list[str], scene: str, focus: bool = True, tell=lambda s: None, trade: bool = False, everything: bool = False, verify=None, **wish) -> dict:
+def prove(game: str, name: str, runs: int, seconds: float, installed: list[str], scene: str, focus: bool = True, tell=lambda s: None, trade: bool = False, everything: bool = False, verify=None, play=None, **wish) -> dict:
     """The 3-run check without a restart: off on on off off on, each a run of its own, judged like any other runs. `everything`: all keys that are
-    held against none of them, the number for the whole package."""
+    held against none of them, the number for the whole package. `play`: a scene.Driver, which goes to the start and plays the same way in every run."""
     s, where = state(game), folder(game)
     connect(s, where)
     if everything:
@@ -567,8 +575,8 @@ def prove(game: str, name: str, runs: int, seconds: float, installed: list[str],
     with win.Watchdog(s["exe"], focus) as dog:
         for i, side in enumerate(order):
             tell(f"Run {i + 1} of {len(order)}, {'on' if side else 'off'}: {seconds:.0f} s")
-            m = _measure(s, where, dog, dll, items, side, seconds)
-            if i == 0 and (moved := drifted(state(game) if not everything else s, m["avg_fps"])):
+            m = play.measured(lambda during: _measure(s, where, dog, dll, items, side, seconds, during=during)) if play else _measure(s, where, dog, dll, items, side, seconds)
+            if i == 0 and (moved := drifted(state(game) if not everything else s, m["avg_fps"])) and not play:
                 raise Fail("STOPPED after the first run, nothing was saved. " + moved)
             m.pop("trial")
             if side:
@@ -882,6 +890,47 @@ def tested() -> bool:
     return p.is_file() and json.loads(p.read_text("utf-8")).get("of") == _print()
 
 
+def recorder_test(bits: int, timer: str, tell=lambda s: None) -> dict:
+    """Half a minute instead of five: is the loader fine in a pretend game of this kind, and does it count its frames? Enough before a recording, in which
+    no code of the game is changed. For everything else the full selftest is still due."""
+    import subprocess
+    kind, done = f"{bits}-{timer or 'none'}", home() / "lab" / "recorder.json"
+    said = json.loads(done.read_text("utf-8")) if done.is_file() else {}
+    if tested() or said.get(kind) == _print():
+        return {"ok": True, "already": True}
+    tell("First time on this PC: the recorder is tried on a small pretend game. Half a minute, a small window will show up.")
+    src, exe, libs, args = {"d3d12": ("gpu", "tenxgpu.exe", ("user32.lib", "winmm.lib", "d3dcompiler.lib", "dxguid.lib"), ["hw", "0"]),
+                            "d3d11": ("gpu11", "tenxgpu11.exe", ("user32.lib", "winmm.lib", "d3d11.lib", "dxguid.lib", "d3dcompiler.lib"), ["hw", "0"])}.get(
+                                timer, ("frames", "tenxtoy.exe", ("user32.lib", "gdi32.lib", "winmm.lib"), ["d3d11", "60"]))
+    root, name, p = home() / "lab" / f"selftest-{os.getpid()}-r", f"tenx recorder test {os.getpid()}", None
+    shutil.rmtree(root, ignore_errors=True)
+    root.mkdir(parents=True)
+    try:
+        shutil.copyfile(patch.TEMPLATES / "toy" / f"{src}.c", root / f"{src}.c")
+        patch.cl(root, f"{src}.c", exe, bits, dll=False, libs=libs)
+        new({"name": name, "exe": str(root / exe), "path": str(root), "anticheat": [], "apis": [timer or "d3d11"]}, "winmm", timer or False)
+        p = subprocess.Popen([str(root / exe), *args], cwd=root, stdout=subprocess.DEVNULL)
+        time.sleep(5)
+        s, where = state(name), folder(name)
+        connect(s, where)
+        with win.Watchdog(s["exe"], False) as dog:
+            m = _measure(s, where, dog, None, [], 0, 4)
+        if p.poll() is not None or m["frames"] < 60 or (timer and not m.get("drawn")):
+            raise Fail(f"The recorder does not work on this PC: {m['frames']} frames counted" + ("" if m.get("drawn") or not timer else ", no graphics steps") + ". Nothing was put into a real game.")
+        done.write_text(json.dumps({**said, kind: _print()}), "utf-8")
+        return {"ok": True, "fps": m["avg_fps"]}
+    finally:
+        if p:
+            p.kill()
+            p.wait()
+        for m in [m for m in changes.history() if m["game"] == name]:
+            if not m["undone"]:
+                changes.undo(m["id"], force=True)
+            shutil.rmtree(home() / "changes" / m["id"], ignore_errors=True)
+        shutil.rmtree(folder(name), ignore_errors=True)
+        shutil.rmtree(root, ignore_errors=True)
+
+
 def _export(exe: Path, name: str) -> int:
     from .profile import Module
 
@@ -960,9 +1009,134 @@ def _selftest11(game, go, expect, notes: list, procs: list, card: str) -> None:
     shutil.rmtree(home() / "patches" / own, ignore_errors=True)
 
 
+def _to_front(exe: str) -> None:
+    """Only for the pretend games. Windows lets nobody push a window to the front, but a click on it does it."""
+    from . import hands
+    if win.show(exe):
+        return
+    with win.real_pixels():
+        box = win.place(exe)
+        win._user().SetCursorPos(box[0] + box[2] - 40, box[1] + 20)
+    h = hands.Hands(exe)
+    for up in (0, 1):
+        h.do(["b", 0, up])
+        time.sleep(0.05)
+    time.sleep(0.5)
+
+
+def _selftest_turns(game, expect, notes: list, procs: list) -> None:
+    """A finished patch in the game, the recorder beside it, and the patch switched on and off by its ini while the game runs."""
+    import subprocess
+    from . import switch
+    name, exe, start = game("frames", "tenxtoy.exe", "d3d11", ("user32.lib", "gdi32.lib", "winmm.lib"), ["d3d11", "120"], False)
+    own, scanned = f"selftest-{os.getpid()}", {"name": name, "exe": str(exe), "path": str(exe.parent), "anticheat": [], "apis": ["d3d11"]}
+    built = to_patch(scanned, own, {"half": 1})
+    off(name)
+    changes.apply(scanned, own, [built["dll"], built["ini"]], [], leaves=[f"{own}.log"])
+    shutil.rmtree(folder(name))
+    new(scanned, "dbghelp", False)
+    procs.append(subprocess.Popen([str(exe), "d3d11", "120"], cwd=exe.parent, stdout=subprocess.DEVNULL))
+    time.sleep(5)
+    _to_front(exe.name)
+    keys = {k["key"]: k["value"] for k in switch.installed(name)[0]["keys"]}
+    old, switch.TURN, switch.SETTLE = (switch.TURN, switch.SETTLE), 4.0, 1.5
+    try:
+        r = switch.turns(name, 48)
+    finally:
+        switch.TURN, switch.SETTLE = old
+    b = r["sides"][1]
+    expect("a finished patch is switched on and off while the game runs, and its gain is seen", b["verdict"] == "faster" and b["gain"] > 0.3, f"{b['gain']:+.0%}, {b['rounds']} pairs")
+    expect("afterwards it is as the user had it", {k["key"]: k["value"] for k in switch.installed(name)[0]["keys"]} == keys and keys["half"] == "1", keys)
+
+
+def _selftest_scene(game, expect, notes: list, procs: list, tell) -> None:
+    """Keys, pictures and a session on a pretend game with a menu, a loading screen of random length and a street to walk down."""
+    import subprocess
+    from . import hands, ride, scene, session
+    name, exe, start = game("walk", "tenxwalk.exe", "d3d11", ("user32.lib", "winmm.lib", "dxguid.lib"), [], "d3d11")
+    if not start():
+        notes.append("The walking game does not start on this PC.")
+        return
+    _to_front(exe.name)
+    expect("the pretend game is in front", win.in_front(exe.name), win.in_front(exe.name))
+    way, run = ["wait:1", "key:enter", "wait:3.5"], ["hold:w:3", "look:600:0:1", "hold:w:2"]
+    try:
+        scene.write(name, exe.name, "street", "the street of the pretend game, walk and look", way, run, ["wait:0.5", "key:esc", "wait:1", "key:enter", "wait:3.5"])
+        s = scene.check(name, "street", 4, tell)
+        c = s["checked"]
+        expect("a scene from steps plays itself four times, the same way", len(c["rounds"]) == 4 and all(r["way"] >= scene.SHARE for r in c["rounds"]), [r["way"] for r in c["rounds"]])
+        expect("its frames are counted, and it knows the smallest gain it can prove", c["proves"] and c["proves"] < 0.1, c["proves"])
+        expect("the keys of the menu wait for their screen", len(s["back"]["waits"]) >= 1 and len(s["way"]["waits"]) == 1, [len(s[k]["waits"]) for k in ("way", "back")])
+        with win.Watchdog(exe.name) as dog, scene.Driver(name, "street", dog.check) as d:
+            d.to_start()
+            d.hands.play(hands.parse(["key:esc", "wait:0.6", "key:down", "wait:0.3", "key:enter", "wait:0.6"])["events"], 1.8)  # into the options, where that key does something else
+            d.at_end = True
+            try:
+                old, scene.PATIENCE = scene.PATIENCE, 2.0
+                d.to_start()
+                expect("lost in a menu: noticed, nothing measured", False, "it went on")
+            except Fail as e:
+                expect("lost in a menu: noticed, nothing measured", "LOST" in str(e), str(e)[:60])
+            finally:
+                scene.PATIENCE = old
+            d.hands.play(hands.parse(["key:back", "wait:0.6"])["events"], 0.8)
+        def beside(steps):
+            """scene.record in a program of its own, while keys are pressed here: Windows tells only one listener in a program about the keyboard."""
+            code = f"import sys; sys.path.insert(0, {str(Path(__file__).resolve().parents[1])!r}); from tenx import scene; scene.record({name!r}, {exe.name!r}, 'played', 'the same street, recorded from keys', limit=40)"
+            procs.append(subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True))
+            time.sleep(2)
+            p = hands.parse(steps)
+            with hands.Hands(exe.name) as h:
+                h.play(p["events"], p["seconds"])
+            try:
+                return procs[-1].communicate(timeout=5)[1].strip()[-200:]
+            except subprocess.TimeoutExpired:
+                return "it still waits for a mark"
+        there = ["key:f8", "wait:0.5"]
+        wrong = beside([*way, *there, *run, *there, "key:esc", "wait:1.2", "key:enter", "wait:3.5", *there])
+        got = {} if wrong else scene.read(name, "played")
+        expect("a scene is recorded from play, with one key for its marks", not wrong and got["closed"] >= scene.SAME and got["run"]["seconds"] > 6, wrong or got["closed"])
+        if not wrong:
+            c = scene.check(name, "played", 3, tell)["checked"]
+            expect("and plays itself the same way", all(r["way"] >= scene.SHARE for r in c["rounds"]), [r["way"] for r in c["rounds"]])
+        flip = f"{_export(exe, 'quality'):#x}:f=1,0.7"
+        with win.Watchdog(exe.name) as dog, scene.Driver(name, "street", dog.check) as d:
+            r = prove(name, "walk", 3, 0, [], "street", True, play=d, mem=[flip])
+            expect("three runs a side, all the same way", r["rows"][0]["verdict"] == "better" and r["runs"] == [3, 3], f"{r['rows'][0]['change']:+.0%}")
+            r = ride.ride(name, [f"faster: {flip}"], 20, 2, play=d)
+            expect("ideas in turns while a scene plays, judged by the place on the way", r["ideas"][0]["verdict"] == "faster" and len(r["parts"]) == 2 and r["seconds"] < 7, f"{r['ideas'][0]['gain']:+.0%}, {r['seconds']} s of way")
+        with hands.Hands(exe.name) as h:
+            h.play(hands.parse(["key:esc", "wait:0.6"])["events"], 0.8)
+        stop = threading.Event()
+        got: dict = {}
+        t = threading.Thread(target=lambda: got.update(session.record(name, 2, 5, 4, stop=stop)), daemon=True)
+        t.start()
+        time.sleep(1)
+        with hands.Hands(exe.name) as h:
+            p = hands.parse([*way, "wait:9", "hold:w:12"])
+            h.play(p["events"], p["seconds"])
+        stop.set()
+        t.join(20)
+        whats = [p["what"] for p in got.get("parts", [])]
+        expect("a session says where it was slow, and has pictures", got and "play" in whats and got["scenes"] and any("picture" in p for p in got["parts"]) and (min(p["fps"] for p in got["parts"] if p["what"] == "play") < 0.75 * max(p["fps"] for p in got["parts"] if p["what"] == "play")),
+               [(p["what"], p.get("fps")) for p in got.get("parts", [])])
+        procs[-2 if procs[-1].args[0] == sys.executable else -1].kill()
+        time.sleep(1)
+        procs.append(subprocess.Popen([str(exe), "strange"], cwd=exe.parent, stdout=subprocess.DEVNULL))
+        time.sleep(4)
+        _to_front(exe.name)
+        said: list = []
+        scene.write(name, exe.name, "strange", "a street that is another one every second time", way, run, ["wait:0.5", "key:esc", "wait:1", "key:enter", "wait:3.5"])
+        scene.check(name, "strange", 2, said.append)
+        expect("a run that goes another way is not counted, but done again", sum("somewhere else" in x for x in said) == 1, [x for x in said if "else" in x])
+    finally:
+        shutil.rmtree(scene.folder(name), ignore_errors=True)
+        shutil.rmtree(session.folder(name), ignore_errors=True)
+
+
 def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str = "hw", only: str = "") -> dict:
     """The lab on pretend games whose answers are known. A tool that has not passed this does not go near a real game. `only`: code, d3d11 or d3d12,
-    while working on that part; it does not count as passed then."""
+    while working on that part; it does not count as passed then. `scene` is apart: it presses keys, so nobody may touch the PC meanwhile."""
     import subprocess
     root = home() / "lab" / f"selftest-{os.getpid()}"
     shutil.rmtree(root, ignore_errors=True)
@@ -994,6 +1168,9 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
         return attempt(name, what, seconds=12, focus=False, **k)
     try:
         tell("Building pretend games, then trying the lab on them. About five minutes; small windows will show up.")
+        if only == "scene":
+            _selftest_scene(game, expect, notes, procs, tell)
+            _selftest_turns(game, expect, notes, procs)
         if only in ("", "code"):
             name, exe, start = game("frames", "tenxtoy.exe", api, ("user32.lib", "gdi32.lib", "winmm.lib"), [api, "120"], False)
         if only not in ("", "code"):
@@ -1028,7 +1205,7 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
                 expect("code that nothing calls is refused before the test", "nothing calls" in str(e), str(e)[:60])
         else:
             notes.append(f"The {api} test program does not start on this PC.")
-        if done:
+        if done and only in ("", "code"):
             procs[-1].kill()
             procs[-1].wait()
             calm(name)

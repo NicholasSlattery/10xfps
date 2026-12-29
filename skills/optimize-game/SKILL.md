@@ -47,6 +47,7 @@ have to ask ("the opening ride plays once, about 4 minutes, nothing for you to d
    The number is on the screen already before you did anything? Then it is no goal. Say so, and offer a harder one: a higher number, or **the same number on a machine held back on purpose**
    (`--limited-to "30 W"`): quiet, cool, long on battery. The user picks the limit and sets it, not you.
 4. **Put the lab in** (`fps lab new`; not with anti-cheat), start the game once **in a borderless window**, ride through the level once (`fps lab tour`: where is it slowest, and what is dear there?), save the worst place (`fps lab spot`), and record the baseline (*Measuring*).
+   **What you measure must be what the user plays.** Let them play ten minutes with the recorder (`fps session record`), then ask `fps session against` if the built-in benchmark draws the same. No benchmark, or another picture? Make your own first: `references/own-benchmark.md`.
 5. **Known fixes, they are cheap.** Machine, notes, mods. One at a time, each measured. What needs a restart: as few as possible.
 6. **Hunt.** `fps profile` over the bad spot, then `fps hunt`: one thread that does everything, an old library, a lock, a wait. Somebody may have replaced it already
    (`fps mods`, `fps radar --discover`, search for the library's name). Nobody did? Then you do.
@@ -214,13 +215,20 @@ both; never report only the small one. Milestone reached? Tell the user at once,
 ```
 fps bench run "<game>" --label baseline --scene "<exact spot, exact path>"     # 3 runs; --benchmark if it is the built-in one
 fps bench compare "<game>" baseline dxvk
+fps session record "<game>"                       # the user plays as always; then `session show`, `price --session`, `session against <label>`
+fps scene record "<game>" --name <name> --text "<which save, where, what happens>"   # a benchmark of your own, from play; `scene write` makes one from steps
+fps bench run "<game>" --label baseline --play <name>    # it plays itself; `lab ride` and `lab prove` take --play too
+fps session turns "<game>"                        # what the finished patch gives in real play: on and off while they play
 ```
 
 - With the lab in the game, `bench run` counts frames itself. Without it, it uses PresentMon, which needs a one-time Windows permission
   (`fps bench setup` explains it). Neither possible? The game's own benchmark with `fps bench import`, or CapFrameX/MangoHud. Nothing at all:
   say **not measured**. Never fill in a number from an article.
-- **Is the built-in benchmark like the real game?** Check that before you tune anything: record it with `--benchmark`, record the user's own spot,
-  then `fps bench same`. Some benchmarks set their own detail levels and are 25% off. Then do not optimize what only the benchmark does. Better: find the setting (`fps live --settings`, compared in both) and set the benchmark's to the game's, on both sides. Then everybody can repeat your run.
+- **Is the built-in benchmark like the real game?** Check that before you tune anything: `fps session against "<game>" <label>` with a recording of real play, or `fps bench same` with the user's own spot. Both compare what the card draws, not only
+  the frame rate. Alien: Isolation's benchmark runs effects its menu does not offer: +44% there was +10 to +29% in play. It differs by one setting only? Find it (`fps live --settings`, compared in both) and set the benchmark's to the game's, on both
+  sides. Then everybody can repeat your run. Otherwise, or without any benchmark: **a scene of your own**, `references/own-benchmark.md`. It repeats the same way through the game as often as you need, and throws away a run that went elsewhere.
+- **A scene plays with the user's mouse and keyboard.** Say so before: hands off until it is done. Never with anti-cheat or online. It copies the saves first.
+- **Real play has the last word.** Report the number from play first, and the benchmark's beside it.
 - One **warm-up lap first, thrown away**, on both sides, so that shaders are compiled. This is how placebo tweaks get famous.
 - **better** is the only word that counts: every run beat every run before it, by 3% or more, with at least 3 runs each. A label belongs to one set
   of installed changes; `compare` says what differs.
@@ -253,6 +261,7 @@ calls different is a trade too.
 - Close the game first. Never change files by hand around these commands: what is not recorded cannot be undone.
 - Undo what did not earn its place as soon as it lost. Before you report: only the final set is still `active`, `fps storage` in one line, and
   offer to delete what you made outside `~/.10xfps`. Tools that run from where they are: `fps get --keep`.
+- The user wants to switch parts themselves? `fps keys "<game>"` lists the switches of a finished patch, `fps keys "<game>" <key>=0` turns one off, also while the game runs.
 - "Remove it completely": `fps undo --all`, then `fps uninstall` (`--notes-too` for their notes and patches as well).
 
 ## Hard rules

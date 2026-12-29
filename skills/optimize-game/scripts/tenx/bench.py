@@ -10,7 +10,7 @@ import sys
 import time
 from pathlib import Path
 
-from . import Fail, caps, home
+from . import Fail, caps, gpu, home
 
 PRESENTMON = {
     "url": "https://github.com/GameTechDev/PresentMon/releases/download/v2.6.1/PresentMon-2.6.1-x64.exe",
@@ -41,8 +41,9 @@ Without it: with the lab in the game (`fps lab new`), `fps bench run` and `fps l
 Anti-cheat in the game, so no lab? Record with CapFrameX or the game's own benchmark and use `fps bench import`."""
 
 
-def capture(process: str, seconds: int, delay: int, out: Path, dog=None) -> None:
-    """`dog`: a win.Watchdog; when it finds the game gone or asking something, the recording ends at once."""
+def capture(process: str, seconds: int, delay: int, out: Path, dog=None, during=None) -> None:
+    """`dog`: a win.Watchdog; when it finds the game gone or asking something, the recording ends at once.
+    `during`: what plays meanwhile, begun one second into the recording."""
     if sys.platform != "win32":
         raise Fail("Live capture is Windows-only. On Linux, log with MangoHud and use `fps bench import`.")
     cmd = [str(presentmon()), "--process_name", process, "--output_file", str(out), "--timed", str(seconds),
@@ -53,6 +54,9 @@ def capture(process: str, seconds: int, delay: int, out: Path, dog=None) -> None
     try:
         r = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         end = time.time() + seconds + delay + 60
+        if during:
+            time.sleep(1)
+            during()
         while True:
             try:
                 said = "".join(x or "" for x in r.communicate(timeout=0.5))
@@ -244,14 +248,39 @@ def judge(a: list[float], b: list[float], higher_is_better: bool) -> tuple[str, 
     return ("better" if (change > 0) == higher_is_better else "worse"), change
 
 
+OTHER, HALF = 0.6, 0.75  # gpu.mix. Metro Exodus: 0.80 to 0.94 between runs of one way, 0.66 with one dear step cured, 0.05 to 0.2 against a menu
+
+
 def same_place(game: str, built_in: str, real: str) -> dict:
-    """Does the built-in benchmark behave like the real game? Some draw far more, or less, than any level does."""
+    """Does the built-in benchmark behave like the real game? Some draw far more, or less, than any level does. The frame rate alone can hide it:
+    Alien: Isolation's benchmark ran effects that its own menu does not offer, and a patch gave +44% there and about a third of that in play."""
     a, b = read(game, built_in), read(game, real)
     fa, fb = (st.fmean(r["avg_fps"] for r in x["runs"]) for x in (a, b))
     la, lb = ({r.get("limit") for r in x["runs"]} - {None} for x in (a, b))
     off = fa / fb - 1
-    ok = abs(off) <= 0.1 and (not la or not lb or la == lb)
-    return {"built_in": built_in, "real": real, "fps": [round(fa, 1), round(fb, 1)], "limit": [sorted(la), sorted(lb)], "off": round(off, 3), "ok": ok}
+    da, db = (_drawn(x["runs"]) for x in (a, b))
+    mix = gpu.mix(da, db) if da and db else None
+    ok = abs(off) <= 0.1 and (not la or not lb or la == lb) and (not mix or mix["same"] >= OTHER)
+    return {"built_in": built_in, "real": real, "fps": [round(fa, 1), round(fb, 1)], "limit": [sorted(la), sorted(lb)], "off": round(off, 3), "drawn": mix, "ok": ok}
+
+
+def _drawn(runs: list[dict]) -> dict[str, float]:
+    """What these runs drew, on average. Only runs with the graphics timer know."""
+    know = [r["drawn"] for r in runs if r.get("drawn")]
+    return {k: st.fmean(d.get(k, 0) for d in know) for k in {k for d in know for k in d}}
+
+
+def describe_same(r: dict) -> list[str]:
+    L = [f"Built-in benchmark {r['fps'][0]} fps ({', '.join(r['limit'][0]) or 'limit unknown'}), real game {r['fps'][1]} fps ({', '.join(r['limit'][1]) or 'limit unknown'}): {r['off']:+.0%}."]
+    if m := r["drawn"]:
+        L.append(f"What the card draws is {m['same']:.0%} the same work" + (": ANOTHER PICTURE." if m["same"] < OTHER else ", so some of it differs:" if m["same"] < HALF else "."))
+        for who, steps in (("the benchmark", m["only_a"]), ("the real game", m["only_b"])):
+            L += [f"  only in {who}: {share:.0%} of its time, {name[:90]}" for name, share in steps]
+    else:
+        L.append("Not known: whether both draw the same. That takes the lab with its graphics timer in the game during both. Same settings on both sides? A benchmark may bring its own.")
+    L.append("Close enough: use the benchmark, and check the final result once in the real spot." if r["ok"] else
+             "NOT THE SAME WORK. Do not tune for this benchmark: it does something the real game does not. Make your own from real play (`fps scene`, references/own-benchmark.md), and measure with that.")
+    return L
 
 
 def _power(a: list[dict], b: list[dict]) -> list[dict]:

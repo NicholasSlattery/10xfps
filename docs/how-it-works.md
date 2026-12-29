@@ -14,6 +14,8 @@
    > this game and nobody has told you where.*
 5. **Measure.** With the game's own benchmark if it has one (Tomb Raider, Metro, Borderlands and many more), and in the scene you
    complained about. Is it the CPU, the GPU, or a cap?
+   **A benchmark can lie:** the one in Alien: Isolation runs effects that its own menu does not offer, so a patch gave +44% there and +10 to +29% in play. So it records you playing for ten minutes, and compares what the graphics card really draws.
+   If the benchmark shows something else, or there is none, it makes its own: you play a short way once, and from then on it plays itself, checks by pictures that it went the same way, and throws away every run that did not.
    Fast enough already? Then you can make it hard from the other side: the same frame rate on 30 watts.
    Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
 6. **Go into the code.** Known fixes first. Then it hunts for the one broken thing: UnhobbleX did not make PhysX 5% cheaper, it asked why it runs on one core.

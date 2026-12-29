@@ -5,7 +5,7 @@ What to look for in the shaders and passes a price list names. Most of it keeps 
 **Where the numbers come from:** one session with Alien: Isolation (Direct3D 11, 32-bit, RTX 4060 laptop, 2560x1600, highest settings), flipped on and off inside one run. Unless a line says "3 runs a side", it was
 seen in single runs: explored, not proven. Your game has other numbers. The list tells you where to look, not what you will get.
 
-All of it together, 3 runs a side in the game's own benchmark: 148.5 -> 213.3 fps (+44%), at the same watts (106.5 and 107.1 W for card and processor), so 642 -> 464 millijoules a frame. No single item gave that. **One broken
+All of it together, 3 runs a side in the game's own benchmark: 148.5 -> 213.3 fps (+44%), at the same watts (106.5 and 107.1 W for card and processor), so 642 -> 464 millijoules a frame. **In real play it was +10 to +29%**, depending on the view: that benchmark runs effects the game's own menu does not offer (`own-benchmark.md`). No single item gave that. **One broken
 thing is not always one place**: here it was the same careless habit in 80 shaders. Find a habit once, then search for it everywhere: `fps shader show` on each full-screen effect and each light.
 
 | Look for | How it shows | Cure | Saved per frame there |

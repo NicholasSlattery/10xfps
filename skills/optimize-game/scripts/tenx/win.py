@@ -217,7 +217,56 @@ def png(path: Path, w: int, h: int, bgrx: bytes, stride: int = 0) -> None:
     path.write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(bytes(rows), 1)) + chunk(b"IEND", b""))
 
 
-def grab(exe: str) -> tuple[int, int, bytes]:
+class real_pixels:
+    """with real_pixels(): places on the desktop in the screen's own pixels, whatever size Windows shows letters at."""
+
+    def __enter__(self):
+        self.u = C.WinDLL("user32")
+        self.u.SetThreadDpiAwarenessContext.argtypes, self.u.SetThreadDpiAwarenessContext.restype = (C.c_void_p,), C.c_void_p
+        self.old = self.u.SetThreadDpiAwarenessContext(C.c_void_p(-4))
+
+    def __exit__(self, *_):
+        self.u.SetThreadDpiAwarenessContext(self.old)
+
+
+def place(exe: str) -> tuple[int, int, int, int] | None:
+    """Where the game's picture is on the desktop: left, top, width, height, in the pixels of whoever asks."""
+    h = main_window(exe)
+    if not h:
+        return None
+    u, r, p = _user(), _Rect(), (C.c_int * 2)()
+    u.GetClientRect(h, C.byref(r))
+    u.ClientToScreen(h, p)
+    return (p[0], p[1], r.r, r.b) if r.r and r.b else None
+
+
+def clock_ms() -> float:
+    """The same clock as the lab's now_ms()."""
+    n, f, k = C.c_int64(), C.c_int64(), C.WinDLL("kernel32")
+    k.QueryPerformanceFrequency(C.byref(f))
+    k.QueryPerformanceCounter(C.byref(n))
+    return n.value * 1000 / f.value
+
+
+def show(exe: str) -> bool:
+    """Bring the game to the front. Windows only lets a program do that shortly after the user used it, so ask what came out."""
+    h = main_window(exe)
+    if h and not in_front(exe):
+        u = _user()
+        if u.IsIconic(h):
+            u.ShowWindow.argtypes = (C.c_void_p, C.c_int)
+            u.ShowWindow(h, 9)
+        u.SetForegroundWindow(h)
+        time.sleep(0.5)
+    return in_front(exe)
+
+
+def glance(exe: str, w: int = 384, h: int = 216) -> tuple[int, int, bytes]:
+    """A small picture, quick enough to take while a game is measured: Windows shrinks it before it is handed over."""
+    return grab(exe, (w, h))
+
+
+def grab(exe: str, small: tuple[int, int] | None = None) -> tuple[int, int, bytes]:
     """The game's picture as it is on the screen, real pixels."""
     h = main_window(exe)
     if not h:
@@ -231,15 +280,20 @@ def grab(exe: str) -> tuple[int, int, bytes]:
         r, p = _Rect(), (C.c_int * 2)()
         u.GetClientRect(h, C.byref(r))
         u.ClientToScreen(h, p)
-        w, t = r.r, r.b
+        w, t = small or (r.r, r.b)
         for f, a in (("CreateCompatibleDC", (C.c_void_p,)), ("CreateCompatibleBitmap", (C.c_void_p, C.c_int, C.c_int)), ("SelectObject", (C.c_void_p, C.c_void_p)),
                      ("DeleteObject", (C.c_void_p,)), ("DeleteDC", (C.c_void_p,)), ("BitBlt", (C.c_void_p,) + (C.c_int,) * 4 + (C.c_void_p, C.c_int, C.c_int, C.c_uint32)),
+                     ("SetStretchBltMode", (C.c_void_p, C.c_int)), ("StretchBlt", (C.c_void_p,) + (C.c_int,) * 4 + (C.c_void_p,) + (C.c_int,) * 4 + (C.c_uint32,)),
                      ("GetDIBits", (C.c_void_p, C.c_void_p, C.c_uint, C.c_uint, C.c_void_p, C.c_void_p, C.c_uint))):
             getattr(g, f).argtypes, getattr(g, f).restype = a, C.c_void_p if f.startswith(("Create", "Select")) else C.c_int
         screen = u.GetDC(None)
         dc, bmp = g.CreateCompatibleDC(screen), g.CreateCompatibleBitmap(screen, w, t)
         before = g.SelectObject(dc, bmp)
-        g.BitBlt(dc, 0, 0, w, t, screen, p[0], p[1], 0x00CC0020 | 0x40000000)
+        if small:
+            g.SetStretchBltMode(dc, 3)
+            g.StretchBlt(dc, 0, 0, w, t, screen, p[0], p[1], r.r, r.b, 0x00CC0020 | 0x40000000)
+        else:
+            g.BitBlt(dc, 0, 0, w, t, screen, p[0], p[1], 0x00CC0020 | 0x40000000)
         g.SelectObject(dc, before)
         info = C.create_string_buffer(struct.pack("<IiiHHIIiiII", 40, w, -t, 1, 32, 0, 0, 0, 0, 0, 0), 64)
         buf = C.create_string_buffer(w * t * 4)
