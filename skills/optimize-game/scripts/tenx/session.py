@@ -59,6 +59,49 @@ def prepare(scan: dict, tell=lambda s: None) -> dict:
 
 # --- recording -------------------------------------------------------------------------------------------------------
 
+def external(game: str, exe: str, minutes: float, tell=lambda s: None) -> dict:
+    """Frame times only, for an already running game. No in-game recorder or GPU pass claims."""
+    if not win.in_front(exe):
+        raise Fail("Bring the running game to the front first.")
+    out = folder(game) / time.strftime("%Y%m%d-%H%M%S")
+    out.mkdir(parents=True)
+    flag, csv = out.parent / "stop", out / "presentmon.csv"
+    flag.unlink(missing_ok=True)
+    marks, shots = [], []
+
+    def tick():
+        now = time.monotonic() - start
+        front = win.in_front(exe)
+        marks.append((now, front, front and hands.cursor_shown()))
+        if front and (not shots or now - shots[-1][0] >= 20):
+            try:
+                w, h, raw = win.glance(exe, 640, 360)
+                if not win.black(raw):
+                    path = out / f"{len(shots):04d}.png"
+                    win.png(path, w, h, raw)
+                    shots.append((round(now, 1), path.name, []))
+            except (Fail, OSError):
+                pass
+        return flag.is_file()
+
+    try:
+        with sensors.Watch() as load:
+            tell("Recording with PresentMon. No graphics step timing. Close the game or use session stop to finish.")
+            start = time.monotonic()
+            bench.capture(exe, max(1, round(minutes * 60)), 0, csv, tick=tick)
+        rows, ignored = bench.samples(csv, exe)
+        r = digest([row[0] for row in rows], marks, [], shots)
+        r.update(game=game, name=out.name, folder=str(out), at=time.strftime("%Y-%m-%d %H:%M"),
+                 held=[], load=load.summary(), api="", source="PresentMon", generated_frames_ignored=ignored)
+        (out / "session.json").write_text(json.dumps(r), "utf-8")
+        return r
+    except BaseException:
+        shutil.rmtree(out, ignore_errors=True)
+        raise
+    finally:
+        csv.unlink(missing_ok=True)
+        flag.unlink(missing_ok=True)
+
 def record(game: str, minutes: float = 60, wait: float = 600, every: float = 20, tell=lambda s: None, stop: threading.Event | None = None) -> dict:
     """Until the game closes, the time is up, or somebody says stop. What was recorded until then counts in every case."""
     s, where = lab.state(game), lab.folder(game)
@@ -246,19 +289,42 @@ def describe(r: dict) -> str:
     return "\n".join(L)
 
 
-def against(game: str, label: str, name: str = "") -> dict:
+def against(game: str, label: str, name: str = "", ranges=()) -> dict:
     """The built-in benchmark, or a scene of your own, against a session of real play."""
     s, b = read(game, name), bench.read(game, label)
     drawn = bench._drawn(b["runs"])
-    fps = round(st.fmean(r["avg_fps"] for r in b["runs"]), 1)
-    play = sorted(p["fps"] for p in s["parts"] if p["what"] == "play")
-    mix = gpu.mix(drawn, s["drawn"]) if drawn and s.get("drawn") else None
-    return {"label": label, "session": s["name"], "fps": fps, "play": [play[len(play) // 20], s["avg_fps"], play[-1 - len(play) // 20]], "drawn": mix,
-            "ok": bool(mix) and mix["same"] >= bench.OTHER and play[0] * 0.9 <= fps <= play[-1] * 1.1}
+    fps = st.fmean(r["avg_fps"] for r in b["runs"])
+    rows = [p for p in s["parts"] if p["what"] == "play"]
+    avg, work = s["avg_fps"], s.get("drawn")
+    if ranges:
+        # An in-engine movie can hide the cursor just like play. Use only full
+        # five-second pieces checked against pictures and leave the original intact.
+        if any(not 0 <= a < b <= s["seconds"] for a, b in ranges):
+            raise Fail("Give start and end seconds inside the recording.")
+        rows = [p for p in rows if any(a <= p["at"] and p["at"] + PART <= b for a, b in ranges)]
+        if not rows:
+            raise Fail("No complete five-second pieces of play in that range.")
+        avg = round(st.fmean(p["fps"] for p in rows), 1)
+        totals = {}
+        for p in rows:
+            for key, ms in p.get("steps", {}).items():
+                totals[key] = totals.get(key, 0) + ms
+        work = gpu.shares(totals) if all(p.get("steps") for p in rows) else None
+    play = sorted(p["fps"] for p in rows)
+    mix = gpu.mix(drawn, work) if drawn and work else None
+    # Compare averages. A single fast five-second slice must not validate an optimistic benchmark.
+    return {"label": label, "session": s["name"], "fps": round(fps, 1), "play": [play[len(play) // 20], avg, play[-1 - len(play) // 20]], "drawn": mix,
+            "ranges": ranges, "pieces": len(rows),
+            "delta_pct": round(100 * (fps - avg) / avg, 1),
+            "ok": bool(mix) and mix["same"] >= bench.OTHER and avg * 0.9 <= fps <= avg * 1.1}
 
 
 def describe_against(r: dict) -> str:
-    L = [f"{r['label']}: {r['fps']} fps. Real play in session {r['session']}: {r['play'][1]} fps, mostly between {r['play'][0]} and {r['play'][2]}."]
+    L = [f"Real play in session {r['session']}: {r['play'][1]} fps, mostly between {r['play'][0]} and {r['play'][2]}. "
+         f"{r['label']}: {r['fps']} fps ({r['delta_pct']:+.1f}% vs play)."]
+    if r.get("ranges"):
+        L.append(f"Estimated from {r['pieces']} complete five-second samples in " +
+                 ", ".join(f"{a}-{b}s" for a, b in r["ranges"]) + ".")
     if m := r["drawn"]:
         L.append(f"What the card draws is {m['same']:.0%} the same work.")
         for who, steps in ((r["label"], m["only_a"]), ("real play", m["only_b"])):

@@ -812,7 +812,7 @@ def do_session(a):
         r = session.read(name, a.name or "")
         return r, session.describe(r)
     if a.what == "against":
-        r = session.against(name, a.label, a.name or "")
+        r = session.against(name, a.label, a.name or "", a.play_seconds)
         return r, session.describe_against(r)
     if a.what == "turns":
         r = switch.turns(name, a.seconds, say)
@@ -822,6 +822,9 @@ def do_session(a):
         r = session.prepare(s, say)
         return r, (f"The recorder is in {name}" + (" already" if r["already"] else f" (as {r['proxy']}.dll)") + (f", with the {r['timer']} timer for graphics steps." if r["timer"] else ", counting frames; no graphics timer.")
                    + f"\nThen, while the user plays: {ME} session record \"{a.game}\"\nOut again: {ME} lab off \"{a.game}\"")
+    if a.presentmon:
+        r = session.external(name, Path(exe_of(s)).name, a.minutes, say)
+        return r, session.describe(r) + "\nPresentMon only. GPU work overlap is unknown."
     r = session.record(name, a.minutes, a.wait, tell=say)
     return r, session.describe(r) + f"\nWhat every step cost in real play, into the books: {ME} price \"{a.game}\" --session {r['name']}"
 
@@ -1213,7 +1216,8 @@ def main(argv=None) -> int:
     c.add_argument("game")
     c.add_argument("--name", required=True)
     c.add_argument("--put", action="append", default=[], metavar="SRC[=DEST]", help="copy a file in; DEST is relative to the exe's folder")
-    c.add_argument("--ini", action="append", default=[], metavar="FILE::SECTION::KEY=VALUE")
+    c.add_argument("--ini", action="append", default=[], metavar="FILE::SECTION::KEY=VALUE",
+                   help="For XML use FILE::ELEMENT::ATTRIBUTE=VALUE on a unique element with an existing attribute.")
     c.add_argument("--leaves", action="append", default=[], metavar="PATTERN", help="a log or cache the fix writes next to the exe; undo removes it too")
     c.add_argument("--dry-run", action="store_true")
     c.add_argument("--anticheat-is-off", action="store_true",
@@ -1368,10 +1372,13 @@ def main(argv=None) -> int:
         x.add_argument("game")
         if name == "against":
             x.add_argument("label", help="runs recorded with the lab in the game")
+            x.add_argument("--play-seconds", type=int, nargs=2, action="append", default=[], metavar=("START", "END"),
+                           help="restrict to verified gameplay intervals, e.g. to exclude a movie. Repeat for more.")
         if name in ("show", "against"):
             x.add_argument("--name", help="which session; the newest without it")
         if name == "record":
             x.add_argument("--minutes", type=float, default=60)
+            x.add_argument("--presentmon", action="store_true", help="external frame times for a running game, no GPU pass timing")
             x.add_argument("--wait", type=float, default=600, metavar="S", help="for the game to start")
         if name == "turns":
             x.add_argument("--seconds", type=float, default=160)

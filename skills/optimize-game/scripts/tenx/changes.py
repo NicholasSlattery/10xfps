@@ -92,6 +92,33 @@ def edit_ini(text: str, section: str, key: str, value: str) -> str:
     return nl.join(lines) + nl
 
 
+def edit_xml(text: str, tag: str, key: str, value: str) -> str:
+    """Change one existing setting on a unique XML element without reformatting the profile."""
+    from xml.etree import ElementTree as ET
+    if not all(re.fullmatch(r"[A-Za-z_][\w.-]*", name) for name in (tag, key)) or "<!DOCTYPE" in text:
+        raise Fail("XML settings need a simple element and attribute name, and no DTD.")
+    try:
+        root = ET.fromstring(text)
+        elements = list(root.iter(tag))
+        if len(elements) != 1 or key not in elements[0].attrib:
+            raise Fail(f"Expected exactly one <{tag}> with an existing {key} attribute.")
+        # Match complete quoted attributes so comments, similar names and
+        # attribute-like strings inside values cannot silently redirect an edit.
+        start = rf"""<{re.escape(tag)}(?=\s)(?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*?"""
+        pattern = start + rf"""\s+{re.escape(key)}\s*=\s*(["'])(.*?)\1"""
+        matches = list(re.finditer(pattern, text, re.S))
+        if len(matches) != 1 or not re.fullmatch(r"[-+.\w ]+", value):
+            raise Fail(f"Ambiguous XML or unsupported value for {tag}.{key}.")
+        a, b = matches[0].span(2)
+        changed = text[:a] + value + text[b:]
+        elements[0].set(key, value)
+        if ET.tostring(root) != ET.tostring(ET.fromstring(changed)):
+            raise Fail(f"Could not isolate {tag}.{key} in the XML profile.")
+        return changed
+    except ET.ParseError as e:
+        raise Fail(f"Invalid XML settings: {e}") from e
+
+
 def _decode(raw: bytes) -> tuple[str, str]:
     for bom, enc in ((b"\xff\xfe", "utf-16"), (b"\xef\xbb\xbf", "utf-8-sig")):
         if raw.startswith(bom):
@@ -132,7 +159,8 @@ def apply(scan: dict, name: str, puts: list[str], inis: list[str], dry: bool = F
         if target not in texts:
             texts[target] = _decode(target.read_bytes()) if target.is_file() else ("", "utf-8")
         key, _, value = parts[2].partition("=")
-        texts[target] = (edit_ini(texts[target][0], parts[1], key.strip(), value.strip()), texts[target][1])
+        edit = edit_xml if target.suffix.lower() == ".xml" else edit_ini
+        texts[target] = (edit(texts[target][0], parts[1], key.strip(), value.strip()), texts[target][1])
     plan += [(t, text.encode(enc)) for t, (text, enc) in texts.items()]
     if not plan:
         raise Fail("Nothing to do: give at least one --put or --ini.")

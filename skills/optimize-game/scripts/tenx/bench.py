@@ -41,7 +41,7 @@ Without it: with the lab in the game (`fps lab new`), `fps bench run` and `fps l
 Anti-cheat in the game, so no lab? Record with CapFrameX or the game's own benchmark and use `fps bench import`."""
 
 
-def capture(process: str, seconds: int, delay: int, out: Path, dog=None, during=None) -> None:
+def capture(process: str, seconds: int, delay: int, out: Path, dog=None, during=None, tick=None) -> None:
     """`dog`: a win.Watchdog; when it finds the game gone or asking something, the recording ends at once.
     `during`: what plays meanwhile, begun one second into the recording."""
     if sys.platform != "win32":
@@ -51,6 +51,8 @@ def capture(process: str, seconds: int, delay: int, out: Path, dog=None, during=
     r, said = None, ""
     if delay:
         cmd += ["--delay", str(delay)]
+    if tick:
+        cmd.append("--terminate_on_proc_exit")
     try:
         r = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL)
         end = time.time() + seconds + delay + 60
@@ -62,6 +64,10 @@ def capture(process: str, seconds: int, delay: int, out: Path, dog=None, during=
                 said = "".join(x or "" for x in r.communicate(timeout=0.5))
                 break
             except subprocess.TimeoutExpired:
+                if tick and tick():
+                    subprocess.run([str(presentmon()), "--terminate_existing_session", "--session_name", "tenxfps"],
+                                   capture_output=True, timeout=30, stdin=subprocess.DEVNULL)
+                    tick = None
                 if dog:
                     dog.check()
                 if time.time() > end:
@@ -95,8 +101,8 @@ def _num(row, i):
         return None
 
 
-def load(path: Path, process: str | None = None) -> dict:
-    """Metrics from a PresentMon (1.x or 2.x), CapFrameX or MangoHud CSV."""
+def samples(path: Path, process: str | None = None) -> tuple[list, int]:
+    """Application frames from the busiest swap chain, plus the count filtered out."""
     with open(path, newline="", encoding="utf-8-sig", errors="replace") as f:
         rows = [r for r in csv.reader(f) if r and not r[0].startswith("//")]
     head = next((i for i, r in enumerate(rows[:20]) if _column(r, FRAME) is not None), None)
@@ -118,6 +124,12 @@ def load(path: Path, process: str | None = None) -> dict:
     keep = [(ft, _num(r, gi), _num(r, ci)) for r in body if (ft := _num(r, fi)) and ft > 0]
     if len(keep) < 100:
         raise Fail(f"{path.name}: only {len(keep)} frames. Record at least 30 seconds of real gameplay.")
+    return keep, generated
+
+
+def load(path: Path, process: str | None = None) -> dict:
+    """Metrics from a PresentMon (1.x or 2.x), CapFrameX or MangoHud CSV."""
+    keep, generated = samples(path, process)
     return {**metrics([k[0] for k in keep], [k[1] for k in keep], [k[2] for k in keep]),
             "generated_frames_ignored": generated}
 

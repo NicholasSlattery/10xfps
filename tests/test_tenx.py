@@ -567,7 +567,80 @@ class SameSpot(Base):
         self.assertEqual([x["avg_fps"] for x in runs], [50.0] * 3)
 
 
+class XmlSettings(Base):
+    def test_game_profile_roundtrip(self):
+        p = self.tmp / "profile.xml"
+        original = (b'\xef\xbb\xbf<GamerProfile>\r\n  <RenderProfile Quality="high" MotionBlur="1">\r\n'
+                    b'    <quality ShadowQuality="high" />\r\n  </RenderProfile>\r\n</GamerProfile>\r\n')
+        p.write_bytes(original)
+        game = {"name": "Sample", "path": str(self.tmp), "anticheat": []}
+        edits = [f"{p}::RenderProfile::MotionBlur=0", f"{p}::quality::ShadowQuality=low"]
+        changes.apply(game, "low", [], edits, dry=True)
+        self.assertEqual(p.read_bytes(), original)
+        m = changes.apply(game, "low", [], edits)
+        self.assertEqual(p.read_bytes(), original.replace(b'Blur="1"', b'Blur="0"').replace(
+            b'ShadowQuality="high"', b'ShadowQuality="low"'))
+        changes.undo(m["id"])
+        self.assertEqual(p.read_bytes(), original)
+
+    def test_xml_fails_closed(self):
+        for xml in ("<r>", "<r><x k='1'/><x k='2'/></r>", "<r><x other='1'/></r>",
+                    "<r><!-- <x k='2'/> --><x k='1'/></r>", "<r><x k2='0'/></r>"):
+            with self.subTest(xml=xml), self.assertRaises(Fail):
+                changes.edit_xml(xml, "x", "k", "0")
+        self.assertEqual(changes.edit_xml("<x k='1'/>", "x", "k", "0"), "<x k='0'/>")
+
+
 class Launch(Base):
+    def test_far_cry_renderer_imports(self):
+        exe = self.tmp / "FarCry6.exe"
+        dll = self.tmp / "FC_m64d3d12.dll"
+        game = {"exe": str(exe), "anticheat": []}
+        fake_exe(exe, [dll.name])
+        fake_exe(dll, ["winmm.dll"], bits=32)
+        with self.assertRaises(Fail):
+            patch.stand_in(game, None)
+        fake_exe(dll, ["winmm.dll"])
+        self.assertEqual(patch.stand_in(game, None), ("winmm", 64))
+        with self.assertRaises(Fail):
+            patch.stand_in(dict(game, anticheat=["example"]), None)
+        (self.tmp / "winmm.dll").touch()
+        with self.assertRaises(Fail):
+            patch.stand_in(game, None)
+
+    def test_ubisoft_bootstrap_gap(self):
+        dog = mock.Mock()
+        running = False
+        ticks = 0
+
+        def advance(seconds):
+            nonlocal ticks, running
+            ticks += seconds
+            running = ticks >= 25
+            dog.problem = "" if running else "farcry6.exe is not running any more."
+
+        def open_store(uri):
+            nonlocal running
+            running = True
+
+        with mock.patch.object(sys, "platform", "win32"), mock.patch.object(
+                os, "startfile", create=True, side_effect=open_store) as startfile, mock.patch.object(
+                win, "Watchdog", return_value=dog), mock.patch.object(win, "is_running", side_effect=lambda name: running), \
+                mock.patch.object(win, "main_window", return_value=1), mock.patch.object(time, "sleep", advance):
+            result = launch.start({"store": "ubisoft", "ubisoft_id": "5266"}, "FarCry6.exe", [], settle=2)
+        startfile.assert_called_once_with("uplay://launch/5266/0")
+        self.assertFalse(result["problem"])
+        self.assertEqual(ticks, 27)
+
+    def test_ubisoft_connect(self):
+        game = {"store": "ubisoft", "ubisoft_id": "5266"}
+        self.assertEqual(launch.command(game, []), "uplay://launch/5266/0")
+        with self.assertRaisesRegex(Fail, "launch options"):
+            launch.command(game, ["-benchmark"])
+        for uid in (None, "", "5266/1"):
+            with self.assertRaisesRegex(Fail, "game ID"):
+                launch.command(dict(game, ubisoft_id=uid), [])
+
     def test_through_the_store(self):
         self.assertIn("apps/ns%3Aitem%3Aapp?action=launch", launch.command({"store": "epic", "epic_id": "ns:item:app"}, []))
         with self.assertRaisesRegex(Fail, "Launch Options"):
@@ -1896,6 +1969,51 @@ class OwnBenchmark(Base):
 
 
 class Session(Base):
+    def test_against_excludes_cutscenes_from_both_metrics(self):
+        parts = [{"at": at, "what": "play", "fps": fps, "steps": {step: 5}}
+                 for at, fps, step in [(0, 30, "movie"), (5, 75, "game"), (10, 85, "game")]]
+        s = {"name": "intro", "seconds": 15, "avg_fps": 63.3, "parts": parts, "drawn": {"movie": 1}}
+        with mock.patch.object(session, "read", return_value=s), mock.patch.object(
+                bench, "read", return_value={"runs": [{"avg_fps": 80, "drawn": {"game": 1}}]}):
+            result = session.against("test", "built-in", ranges=[(5, 15), (10, 15)])
+            self.assertEqual(result["play"][1], 80)
+            self.assertEqual(result["drawn"]["same"], 1)
+            self.assertTrue(result["ok"])
+            self.assertIn("2 complete", session.describe_against(result))
+            with self.assertRaises(Fail):
+                session.against("test", "built-in", ranges=[(1, 4)])
+
+    def test_external_application_frames_only(self):
+        def capture(exe, seconds, delay, path, tick):
+            self.assertFalse(tick())
+            path.write_text("Application,FrameTime,FrameType\n" +
+                            "game.exe,10,Application\ngame.exe,4,Generated\nother.exe,2,Application\n" * 600)
+
+        with mock.patch.object(win, "in_front", return_value=True), mock.patch.object(
+                hands, "cursor_shown", return_value=False), mock.patch.object(win, "glance", side_effect=OSError), \
+                mock.patch.object(bench, "capture", capture), mock.patch.object(sensors, "Watch") as watch:
+            watch.return_value.summary.return_value = {}
+            watch.return_value.__enter__.return_value.summary.return_value = {}
+            r = session.external("test", "game.exe", 1)
+        self.assertEqual(session.read("test")["avg_fps"], 100)
+        self.assertEqual(r["generated_frames_ignored"], 600)
+        self.assertNotIn("drawn", r)
+        self.assertFalse((Path(r["folder"]) / "presentmon.csv").exists())
+
+    def test_benchmark_must_match_average_play(self):
+        steps = {"light": 1.0}
+        s = {"name": "street", "avg_fps": 100, "drawn": steps,
+             "parts": [{"what": "play", "fps": v} for v in (50, 100, 150)]}
+        with mock.patch.object(session, "read", return_value=s), mock.patch.object(bench, "read") as read:
+            for fps, ok in [(120, False), (80, False), (110, True), (90, True)]:
+                read.return_value = {"runs": [{"avg_fps": fps, "drawn": steps}]}
+                result = session.against("test", "built-in")
+                self.assertEqual(result["ok"], ok)
+                self.assertEqual(result["delta_pct"], fps - 100)
+                self.assertIn(f"{fps - 100:+.1f}%", session.describe_against(result))
+            del s["drawn"]
+            self.assertFalse(session.against("test", "built-in")["ok"])
+
     def made(self):
         """A minute: 10 s menu, 25 s fast street, 10 s slow square with a step of its own, a loading screen, and 10 s behind another window."""
         frames = [5.0] * 2000 + [10.0] * 2500 + [25.0] * 399 + [25.0 + 60] + [2500.0, 2500.0] + [10.0] * 1000
