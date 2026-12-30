@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, games, github, goal, gpu, hands, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
+from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, dunia, games, github, goal, gpu, hands, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
                   live, look, mods, patch, profile, ready, rewrite, ride, scan, scene, sensors, session, shader, storage, switch, wiki, win)
 
 ME = f'python "{Path(__file__).resolve()}"'
@@ -210,6 +210,19 @@ def do_install(a):
     elif r["unseen"]:
         L.append("The part made from your game's shaders covers the settings the game has run with so far. After a change of quality in the menu (Ultra to Extreme, for example) play once and run this again. Until then it steps aside at those settings, and the log says so.")
     return r, "\n".join(L + [f"Its log, once the game runs: {r['log']}", f"Out again: {ME} undo {r['id']}"])
+
+
+def do_below_low(a):
+    s = scan.scan(games.find(a.game))
+    if s["anticheat"]:
+        raise Fail(f"{s['name']} uses {', '.join(s['anticheat'])}. No replaced or added game file goes in.")
+    if not dunia.fits(s["exe"]):
+        raise Fail("This exists only for Far Cry 6 so far.")
+    ledger.need_goal(s["name"], a.game)
+    ledger.lock(s["name"], a.game, f"a trade ({dunia.TRADE})", a.user_asked, timer_fits(s), rungs(s))
+    r = dunia.install(s)
+    return r, "\n".join([f"{s['name']}: the menu's Low now goes below the game's lowest setting. The other levels stay as they were.", f"What it costs: {r['trade']}.",
+                         "It works while Graphics Quality is on Low. For single-player or offline play. After an update of the game: undo it, then run this again.", f"Out again: {ME} undo {r['id']}"])
 
 
 def do_preflight(a):
@@ -1205,6 +1218,9 @@ def main(argv=None) -> int:
     c = cmd("install", do_install, "put a finished, measured patch into the game: one command, with undo. Now for: " + ", ".join(patch.ready().values()))
     c.add_argument("game")
     c.add_argument("--name", help="which one, if there are several")
+    c = cmd("below-low", do_below_low, "Far Cry 6: make its lowest setting lower than the menu allows. A trade: the picture loses things. One added pair of files, with undo")
+    c.add_argument("game")
+    c.add_argument("--user-asked", metavar="WORDS", help="the user asked for exactly this: their words")
     c = cmd("preflight", do_preflight, "what to ask the user once before the first start: charger, recording, overlays, memory")
     c.add_argument("game", nargs="?", help="not needed: it looks at the PC")
     c = cmd("mods", do_mods, "mods and bug fixes other people already made for this game, each judged")

@@ -21,7 +21,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "skills/optimize-game/scripts"))
 import fps  # noqa: E402
-from tenx import Fail, bench, caps, changes, choose, compact, crash, games, github, goal, gpu, hands, hw, kb, lab, launch, ledger, live, look, patch, pe, places, profile, ready, ride, scan, scene, sensors, session, storage, switch, wiki, win  # noqa: E402
+from tenx import Fail, bench, caps, changes, choose, compact, crash, dunia, games, github, goal, gpu, hands, hw, kb, lab, launch, ledger, live, look, patch, pe, places, profile, ready, ride, scan, scene, sensors, session, storage, switch, wiki, win  # noqa: E402
 
 
 def fake_exe(path: Path, imports=(), bits=64, laa=True, extra=b"") -> None:
@@ -612,13 +612,17 @@ class Launch(Base):
     def test_far_cry_renderer_imports(self):
         exe = self.tmp / "FarCry6.exe"
         dll = self.tmp / "FC_m64d3d12.dll"
-        game = {"exe": str(exe), "anticheat": []}
+        game = {"name": "Far Cry 6", "exe": str(exe), "anticheat": []}
         fake_exe(exe, [dll.name])
         fake_exe(dll, ["winmm.dll"], bits=32)
         with self.assertRaises(Fail):
             patch.stand_in(game, None)
         fake_exe(dll, ["winmm.dll"])
         self.assertEqual(patch.stand_in(game, None), ("winmm", 64))
+        marker = '#define TENX_D3D12_RENDERER "FC_m64d3d12.dll"'
+        self.assertIn(marker, patch.timer_source(game, "winmm", "test"))
+        for other in (dict(game, anticheat=["example"]), dict(game, exe="another.exe")):
+            self.assertNotIn(marker, patch.timer_source(other, "winmm", "test"))
         with self.assertRaises(Fail):
             patch.stand_in(dict(game, anticheat=["example"]), None)
         (self.tmp / "winmm.dll").touch()
@@ -1705,6 +1709,71 @@ class Install(Base):
 
 
 RTX = {"gpu": "NVIDIA GeForce RTX 4060 Laptop GPU", "vram": "8", "cores": "14", "screen": "2560x1440", "hz": "120", "os": "windows", "laptop": "yes"}
+
+
+class BelowLow(Base):
+    """Far Cry 6: one added pair of files, made from the user's own copy."""
+
+    def config(self):
+        body = "".join(f'<{s}><quality\n id="low"\n {k} = "9"\n /><quality id="high" {k}="1"/></{s}>' for s, v in dunia.CUTS.items() for k in [next(iter(v))])
+        return ('<Profile><RenderQuality><quality id="low" AmbientQuality="high" /></RenderQuality><Ambient><quality id="high" />\n</Ambient>' + body + "</Profile>").encode("utf-8-sig")
+
+    def test_archive_round_trip(self):
+        files = {r"engine\a.xml": b"x" * 33, r"engine\b.xml": b"", dunia.CONFIG: b"hello"}
+        fat, dat = dunia.pack(files)
+        (self.tmp / "c.fat").write_bytes(fat)
+        (self.tmp / "c.dat").write_bytes(dat)
+        for name, d in files.items():
+            self.assertEqual(dunia.read(self.tmp / "c.fat", name.upper()), d)
+        self.assertEqual(list(dunia.table(fat)), sorted(dunia.table(fat)))
+        self.assertEqual(dunia.key(dunia.CONFIG), 0x5C8CCADF9D542A47)  # as the game's own archive has it
+        with self.assertRaises(Fail):
+            dunia.read(self.tmp / "c.fat", "nothing.xml")
+        with self.assertRaises(Fail):
+            dunia.table(b"PAK\0" + bytes(40))
+
+    def test_unpack(self):
+        self.assertEqual(dunia.unpack(b"\x32abc\x03\x00\x10z", 10), b"abcabcabcz")
+        self.assertEqual(dunia.unpack(b"\xf0\x05" + b"q" * 20, 20), b"q" * 20)
+        self.assertEqual(dunia.unpack(b"\x1fa\x01\x00\xff\x00\x10b", 276), b"a" * 275 + b"b")
+        for bad, size in ((b"\x32abc\x09\x00", 9), (b"\x32abc", 9), (b"\xf0", 3), (b"\x10a", 5)):
+            with self.assertRaises(Fail):
+                dunia.unpack(bad, size)
+
+    def test_only_low_changes(self):
+        import xml.etree.ElementTree as ET
+        t = ET.fromstring(dunia.cut(self.config()))
+        for section, values in dunia.CUTS.items():
+            low, high = (t.find(f"{section}/quality[@id='{i}']").attrib for i in ("low", "high"))
+            self.assertEqual({k: low[k] for k in values}, values)
+            self.assertEqual(high, {"id": "high", next(iter(values)): "1"})
+        self.assertEqual(t.find("RenderQuality/quality").get("AmbientQuality"), "below_low")
+        for broken in (b"<Profile/>", b"<Profile>", self.config().replace(b'id="low"', b'id="lowest"')):
+            with self.assertRaises(Fail):
+                dunia.cut(broken)
+
+    def test_in_and_out(self):
+        bin_, data = self.tmp / "game" / "bin", self.tmp / "game" / "data_final" / "pc"
+        bin_.mkdir(parents=True)
+        data.mkdir(parents=True)
+        (bin_ / "FarCry6.exe").write_bytes(b"MZ")
+        fat, dat = dunia.pack({dunia.CONFIG: self.config()})
+        (data / "common.fat").write_bytes(fat)
+        (data / "common.dat").write_bytes(dat)
+        s = {"name": "Far Cry 6", "exe": str(bin_ / "FarCry6.exe"), "path": str(self.tmp / "game"), "anticheat": []}
+        before = sorted(p.name for p in data.iterdir())
+        with mock.patch.object(dunia.win, "is_running", return_value=False):
+            r = dunia.install(s)
+            self.assertIn(b"below_low", dunia.read(data / "patch.fat", dunia.CONFIG))
+            again = dunia.install(s)
+            changes.undo(again["id"])
+            self.assertEqual(sorted(p.name for p in data.iterdir()), before)
+            (data / "patch.fat").write_bytes(b"a mod")
+            with self.assertRaises(Fail):
+                dunia.install(s)
+        self.assertNotEqual(r["id"], again["id"])
+        with self.assertRaises(Fail):
+            dunia.install({**s, "exe": str(bin_ / "Other.exe")})
 
 
 class Choice(Base):
