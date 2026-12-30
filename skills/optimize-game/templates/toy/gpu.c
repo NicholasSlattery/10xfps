@@ -23,12 +23,20 @@ static ID3DBlob *compile(const char *loops) {
     return b;
 }
 
+#ifdef TENX_SPLIT
+__declspec(dllexport) int render(int argc, char **argv) {
+#else
 int main(int argc, char **argv) {
+#endif
     int warp = argc > 1 && !strcmp(argv[1], "warp"), frames = argc > 2 ? atoi(argv[2]) : 200;
     HMODULE d3d = LoadLibraryA("d3d12.dll"), dxgi = LoadLibraryA("dxgi.dll");
     PFN_D3D12_CREATE_DEVICE make = (PFN_D3D12_CREATE_DEVICE)GetProcAddress(d3d, "D3D12CreateDevice");
     PFN_D3D12_SERIALIZE_ROOT_SIGNATURE ser = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(d3d, "D3D12SerializeRootSignature");
     HRESULT(WINAPI *mf)(UINT, REFIID, void **) = (void *)GetProcAddress(dxgi, "CreateDXGIFactory2");
+#ifdef TENX_SPLIT
+    mf = CreateDXGIFactory2;
+    make = D3D12CreateDevice;
+#endif
     IDXGIFactory4 *f; IDXGIAdapter *ad = NULL; ID3D12Device *d; ID3D12CommandQueue *q; ID3D12CommandAllocator *a; ID3D12GraphicsCommandList *l;
     ID3D12Fence *fence; ID3D12RootSignature *rs; ID3D12PipelineState *pso[2]; ID3D12Resource *buf, *buf2; IDXGISwapChain1 *sc; ID3DBlob *b, *e;
     timeGetTime(); /* so that winmm.dll is imported */
@@ -39,6 +47,9 @@ int main(int argc, char **argv) {
     printf("Direct3D is %s after the trial\n", GetModuleHandleA("D3D12Core.dll") ? "still loaded" : "unloaded");
     d3d = LoadLibraryA("d3d12.dll");
     make = (PFN_D3D12_CREATE_DEVICE)GetProcAddress(d3d, "D3D12CreateDevice");
+#ifdef TENX_SPLIT
+    make = D3D12CreateDevice;
+#endif
     ser = (PFN_D3D12_SERIALIZE_ROOT_SIGNATURE)GetProcAddress(d3d, "D3D12SerializeRootSignature");
     OK(make((IUnknown *)ad, D3D_FEATURE_LEVEL_11_0, &IID_ID3D12Device, (void **)&d));
     D3D12_COMMAND_QUEUE_DESC qd = {D3D12_COMMAND_LIST_TYPE_DIRECT};
