@@ -26,6 +26,13 @@ def command(game: dict, args: list[str]) -> list[str] | str:
             raise Fail("Epic takes launch options only from its own window: Library > the three dots at the game > Manage > Launch Options > "
                        f"{subprocess.list2cmdline(args)}\nAsk the user to paste that, then run this again without options, and to remove it afterwards.")
         return f"com.epicgames.launcher://apps/{urllib.parse.quote(game['epic_id'], safe='')}?action=launch&silent=true"
+    if game["store"] == "ubisoft":
+        uid = game.get("ubisoft_id") or ""
+        if not (uid.isascii() and uid.isdecimal()):
+            raise Fail("Could not find a numeric Ubisoft Connect game ID. Start it from Ubisoft Connect.")
+        if args:
+            raise Fail("Set launch options in Ubisoft Connect, then run this again without options.")
+        return f"uplay://launch/{uid}/0"
     return [game["exe"], *args]
 
 
@@ -52,10 +59,17 @@ def start(game: dict, exe: str, args: list[str], wait: int = 90, settle: int = 2
         time.sleep(1)
         dog.look()
         if dog.problem:
-            if not win.is_running(name):  # some launchers start the exe twice
-                time.sleep(3)
+            if not win.is_running(name) and "is not running any more" in dog.problem:
+                # Ubisoft Connect can spend half a minute syncing between the
+                # bootstrap process and the real game. Never request a second launch.
+                grace = 45 if game["store"] == "ubisoft" and not seen else 3
+                for _ in range(grace):
+                    if time.time() - begun >= wait or win.is_running(name):
+                        break
+                    time.sleep(1)
                 if win.is_running(name):
+                    seen = 0
                     continue
             return {"exe": name, "through": game["store"], "problem": dog.problem, "seconds": round(time.time() - begun)}
         seen += 1 if win.main_window(name) else 0
-    return {"exe": name, "through": game["store"], "problem": "", "seconds": round(time.time() - begun)}
+    return {"exe": name, "through": game["store"], "problem": "" if seen else f"No window yet for {name}. Check the launcher before trying again.", "seconds": round(time.time() - begun)}

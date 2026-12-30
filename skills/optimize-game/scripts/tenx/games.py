@@ -84,6 +84,8 @@ def installed() -> list[dict]:
             if path and Path(path).is_dir():
                 name = _reg("HKEY_LOCAL_MACHINE", rf"{base}\{sub}", name_key) if name_key else None
                 out.append({"name": name or Path(path).name, "path": str(Path(path)), "store": store, "appid": None})
+                if store == "ubisoft":
+                    out[-1]["ubisoft_id"] = sub  # appid is reserved for Steam
     for drive in "CDEFGH" if sys.platform == "win32" else "":
         root = Path(f"{drive}:/XboxGames")
         try:

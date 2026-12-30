@@ -63,7 +63,15 @@ def stand_in(scan: dict, proxy: str | None) -> tuple[str, int]:
     """Which DLL can this game load as a patch? (name, bits)"""
     exe = Path(scan["exe"])
     p = pe.parse(exe)
-    can = [x for x in PROXIES if f"{x}.dll" in p["imports"] and not (exe.parent / f"{x}.dll").exists()]
+    if not p:
+        raise Fail(f"Cannot read the executable format of {exe.name}.")
+    imports = set(p["imports"])
+    # Far Cry 6 links its renderer directly. The game's D3D12 imports live there.
+    if exe.name.lower() == "farcry6.exe" and "fc_m64d3d12.dll" in imports and not scan.get("anticheat"):
+        renderer = pe.parse(exe.with_name("FC_m64d3d12.dll"))
+        if renderer and renderer["bits"] == p["bits"] == 64:
+            imports.update(renderer["imports"])
+    can = [x for x in PROXIES if f"{x}.dll" in imports and not (exe.parent / f"{x}.dll").exists()]
     proxy = (proxy or next(iter(can), "")).lower().removesuffix(".dll")
     if not proxy or proxy not in can:
         raise Fail(f"This exe can load a patch as: {', '.join(can) or 'none of the usual DLLs'}. "

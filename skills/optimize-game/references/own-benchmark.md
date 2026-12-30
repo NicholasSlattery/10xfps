@@ -17,9 +17,19 @@ fps price "<game>" --session    # the price list of real play alone, menus and l
 The recording holds frame times, the card's steps, load, heat and one small picture every 20 seconds. No keys. It stays on the PC.
 A finished patch is in the game already? Then the graphics timer stays out, and the recording has frame times and pictures only.
 
+For an already running game, `fps session record "<game>" --presentmon --minutes 10` uses the external frame counter.
+Bring the game to the front first. This needs the Windows permission described by `fps bench setup`. It can check
+frame rate while the player keeps playing. Graphics step overlap stays unknown. Record with the graphics timer on
+both sides before using a built-in benchmark to prove anything.
+
 ## 2. Is the built-in benchmark good enough?
 
 Run it with the lab in the game and the settings the user plays with, then `fps session against "<game>" <label>`. It compares **what the card draws**, step by step, not only the frame rate.
+
+Check the pictures for movies with a hidden pointer. They can look like play to the recorder. When this happens,
+use `--play-seconds 0 60 --play-seconds 210 360` with the intervals you verified in that recording. This estimates
+the average from complete five-second pieces and compares graphics work from just those pieces. Keep a note of which
+intervals you used and why. Include slow gameplay.
 
 - 60% or more of the work is the same, and the frame rate is within 10%: use it, and check the final result once in real play.
 - `ANOTHER PICTURE`: it names the steps that only one side has. Do not price, hunt or prove in this benchmark. Make a scene.
