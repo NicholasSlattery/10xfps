@@ -128,6 +128,11 @@ def timer_source(scan: dict, proxy: str, name: str, api: str = "d3d12") -> str:
     exe = Path(scan["exe"]).name.lower()
     names = next((t for p in (TEMPLATES / "gpu-names").glob("*.c") if f"exe: {exe}" in (t := p.read_text("utf-8"))), NO_NAMES)
     t = (TEMPLATES / TIMERS[api][0]).read_text("utf-8").replace("@NAMES@", names)
+    # In these builds the graphics imports belong to a static dependency,
+    # not the process executable. Never scan arbitrary modules for candidates.
+    renderers = {"farcry6.exe": "FC_m64d3d12.dll", "tenxsplit.exe": "tenxrenderer.dll"}
+    if api == "d3d12" and exe in renderers and not scan.get("anticheat"):
+        t = f'#define TENX_D3D12_RENDERER "{renderers[exe]}"\n' + t
     for k, v in (("@GAME@", scan["name"]), ("@PROXY@", proxy), ("@NAME@", name)):
         t = t.replace(k, v)
     return t

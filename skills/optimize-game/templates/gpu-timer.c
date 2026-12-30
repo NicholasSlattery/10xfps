@@ -761,8 +761,15 @@ static void timer_install(void) {
     recs = (Rec *)VirtualAlloc(NULL, sizeof(Rec) * RECS, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!recs) return;
     say("@NAME@ loaded: time %d, dump %d, replace %s", timing, dumping, swap_in[0] ? swap_in : "off");
+#ifdef TENX_D3D12_RENDERER
+    /* The renderer imports the factories directly. Leave the launcher,
+     * dynamic lookups and subsequent DLL loads alone. */
+    game = GetModuleHandleA(TENX_D3D12_RENDERER);
+    if (!game) { say("renderer not loaded: %s", TENX_D3D12_RENDERER); return; }
+#else
     look_up_again();
     if (notify) notify(0, (void *)dll_loaded, NULL, &cookie);
+#endif
     real_device = (MakeDevice)hook_import(game, "d3d12.dll", "D3D12CreateDevice", my_device);
     real_f0 = (MakeFactory)hook_import(game, "dxgi.dll", "CreateDXGIFactory", my_f0);
     real_f1 = (MakeFactory)hook_import(game, "dxgi.dll", "CreateDXGIFactory1", my_f1);

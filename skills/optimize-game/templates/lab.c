@@ -416,7 +416,9 @@ static DWORD WINAPI watcher(void *unused) {
             if (behind_step(now)) note("W 1");
             quiet = now == before ? quiet + 1 : 0; before = now;
 #ifdef TENX_TIMER
+#ifndef TENX_D3D12_RENDERER
             if (!chosen && !chains && quiet >= 8) listen(); /* the timer's own hooks see nothing: not Direct3D 12 after all. With a swap chain it is only a long loading time */
+#endif
 #else
             if (!chosen && quiet >= 2) listen();
 #endif

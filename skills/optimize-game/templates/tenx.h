@@ -66,8 +66,15 @@ static void *hook_import(HMODULE m, const char *dll, const char *function, void 
         IMAGE_THUNK_DATA *names = (IMAGE_THUNK_DATA *)(b + d->OriginalFirstThunk), *at = (IMAGE_THUNK_DATA *)(b + d->FirstThunk);
         for (; names->u1.AddressOfData; names++, at++) {
             DWORD old; void *was;
-            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) continue;
-            if (strcmp(((IMAGE_IMPORT_BY_NAME *)(b + names->u1.AddressOfData))->Name, function)) continue;
+            if (IMAGE_SNAP_BY_ORDINAL(names->u1.Ordinal)) {
+                /* The D3D12 renderer may import the device factory by ordinal.
+                 * Verify both exports and the installed address, never guess an ordinal. */
+                if (_stricmp(dll, "d3d12.dll") || strcmp(function, "D3D12CreateDevice")) continue;
+                HMODULE api = GetModuleHandleA(dll);
+                FARPROC named = api ? GetProcAddress(api, function) : NULL;
+                if (!named || (ULONG_PTR)named != at->u1.Function ||
+                    GetProcAddress(api, MAKEINTRESOURCEA(IMAGE_ORDINAL(names->u1.Ordinal))) != named) continue;
+            } else if (strcmp(((IMAGE_IMPORT_BY_NAME *)(b + names->u1.AddressOfData))->Name, function)) continue;
             was = (void *)at->u1.Function;
             if (!VirtualProtect(at, sizeof *at, PAGE_READWRITE, &old)) return NULL;
             at->u1.Function = (ULONG_PTR)mine;

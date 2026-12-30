@@ -1149,8 +1149,23 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
     def game(src, exe, api, libs, args, timer):
         place = root / src
         place.mkdir(parents=True)
-        shutil.copyfile(patch.TEMPLATES / "toy" / f"{src}.c", place / f"{src}.c")
-        path = patch.cl(place, f"{src}.c", exe, bits, dll=False, libs=libs)
+        source = "gpu" if src == "split" else src
+        shutil.copyfile(patch.TEMPLATES / "toy" / f"{source}.c", place / f"{src}.c")
+        if exe == "tenxsplit.exe":
+            # Exercise the static renderer path using the system's actual ordinal.
+            env = patch.compiler(bits)
+            ordinal = patch._exports(Path(os.environ["SystemRoot"]) / "System32" / "d3d12.dll")["D3D12CreateDevice"]
+            (place / "device.def").write_text(f"LIBRARY d3d12.dll\nEXPORTS\nD3D12CreateDevice @{ordinal} NONAME\n", "ascii")
+            subprocess.run([shutil.which("lib.exe", path=env["PATH"]), "/nologo", "/machine:x64",
+                            "/def:device.def", "/out:device.lib"], cwd=place, env=env, check=True)
+            patch.cl(place, "split.c", "tenxrenderer.dll", bits, {"TENX_SPLIT": "1"},
+                     libs=(*libs, "device.lib", "dxgi.lib", "/IMPLIB:renderer.lib"))
+            (place / "host.c").write_text("#include <windows.h>\n#include <mmsystem.h>\n"
+                                         "__declspec(dllimport) int render(int,char**);\n"
+                                         "int main(int n,char** v){timeGetTime();return render(n,v);}\n", "ascii")
+            path = patch.cl(place, "host.c", exe, bits, dll=False, libs=("renderer.lib", "winmm.lib"))
+        else:
+            path = patch.cl(place, f"{src}.c", exe, bits, dll=False, libs=libs)
         name = f"tenx selftest {src} {os.getpid()}"
         games.append(name)
         new({"name": name, "exe": str(path), "path": str(place), "anticheat": [], "apis": [api]}, "winmm", timer)
@@ -1216,6 +1231,15 @@ def selftest(tell=lambda s: None, api: str = "d3d11", bits: int = 64, card: str 
         if only in ("", "d3d11"):
             _selftest11(game, go, expect, notes, procs, card)
         if bits == 64 and only in ("", "d3d12"):
+            name, exe, start = game("split", "tenxsplit.exe", "d3d12", ("user32.lib", "winmm.lib", "d3dcompiler.lib", "dxguid.lib"), [card, "0"], True)
+            live = start()
+            path = folder(name) / "gpu-steps.txt"
+            measured = gpu.read(str(path), detail=True)["steps"] if live and path.is_file() else []
+            expect("renderer DLL with ordinal D3D12 import", sum(x["step"].startswith("compute") for x in measured) == 2,
+                   f"{len(measured)} steps")
+            procs[-1].kill()
+            procs[-1].wait()
+            off(name)
             name, exe, start = game("gpu", "tenxgpu.exe", "d3d12", ("user32.lib", "winmm.lib", "d3dcompiler.lib", "dxguid.lib"), [card, "0"], True)
             if start():
                 where = folder(name)
