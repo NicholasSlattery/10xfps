@@ -50,6 +50,16 @@ No run of one side reaches the other side. The processor does about 20% less wor
 2. **73 small uploads (16 MB a frame)** left the card idle for 1.7 to 2.3 ms at the start of a frame. They now cross the bus while the frame before is drawn; 0.2 ms is left. Alone it gave nothing (4 rounds), because the main thread was the limit.
 3. **The cloud march** (compute shader 73f55d979e33995a) reads five textures per step before it multiplies by the cloud cover. Leaving early where the result can only be 0 gives the same bits (49 million values, clear to overcast, 0 different) and is up to 9 times faster in a test with thin cloud. In the game it saved 0.2 of 1.3 ms by the card's own clock, two captures a side, in a half cloudy sky; in fps that is inside the noise.
 
+**On Low it gives more, because there the processor is the brake.** Low, ray tracing, anti-aliasing and blur off, same place, both sides in turns inside one start, "stock" with the patch's parts switched off:
+
+| | Low, stock | Low, patch | 1% low | Card busy | Processor + card |
+|---|---|---|---|---|---|
+| Turning (6 runs a side) | 74.2 fps | **85.7 (+15%)** | 43.4 to 51.2 (+18%) | 81 to 92% | 89.7 to 90.7 W |
+| Sprinting (3) | 77.5 | **86.3 (+11%)** | 43.6 to 53.2 (+22%) | 86 to 93% | 92.8 to 93.6 W |
+| Standing (3) | 92.1 | **97.7 (+6%)** | 55.2 to 65.0 (+18%) | 95 to 97% | 92.9 to 91.9 W |
+
+No overlap in average. Processor work per frame 18 to 19% down. Turning, that is as fast as "Low and all cuts" above without cutting anything. A check on Low with no file of ours in the folder did not come about: that start hung on the game's own loading screen (once, cause unknown). The older stock runs without them say 75.0 and 76.0, which fits.
+
 Picture: averages of stock and patch differ beyond their own noise in 0.001% of the points, stock and stock in 0.016%. Played about 25 minutes with map, menu, Alt+Tab, back to the main menu and loading again. Not tried: the city, driving, a long fight, rain, an evening of play, another card.
 
 **What bit on the way, for the next Direct3D 12 game:**
