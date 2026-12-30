@@ -592,6 +592,23 @@ class XmlSettings(Base):
 
 
 class Launch(Base):
+    def test_minimized_game_has_a_restorable_window(self):
+        user = mock.Mock()
+        def client_rect(handle, rect):
+            if handle == 3:
+                rect._obj.r, rect._obj.b = 2560, 1600
+            return True
+
+        user.GetClientRect.side_effect = client_rect
+        user.IsIconic.side_effect = lambda handle: handle == 2
+        windows = [{"h": 1}]
+        with mock.patch.multiple(win, _user=lambda: user, pids=lambda _: {7}, windows=lambda _: windows):
+            self.assertIsNone(win.main_window("game.exe"))
+            windows.append({"h": 2})
+            self.assertEqual(win.main_window("game.exe"), 2)
+            windows.append({"h": 3})
+            self.assertEqual(win.main_window("game.exe"), 3)
+
     def test_far_cry_renderer_imports(self):
         exe = self.tmp / "FarCry6.exe"
         dll = self.tmp / "FC_m64d3d12.dll"

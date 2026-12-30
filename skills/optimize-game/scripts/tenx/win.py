@@ -111,8 +111,13 @@ def main_window(exe: str) -> int | None:
     u, best = _user(), (0, None)
     for w in windows(pids(exe)):
         r = _Rect()
-        u.GetClientRect(w["h"], C.byref(r))
-        best = max(best, (r.r * r.b, w["h"]), key=lambda x: x[0])
+        if not u.GetClientRect(w["h"], C.byref(r)):
+            continue
+        # Far Cry 6 reports a zero-sized client when minimized. Keep that
+        # handle for show(), but prefer any window with a real picture.
+        area = r.r * r.b
+        if area > best[0] or (best[1] is None and u.IsIconic(w["h"])):
+            best = area, w["h"]
     return best[1]
 
 
