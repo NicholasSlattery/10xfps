@@ -72,6 +72,25 @@ Picture: averages of stock and patch differ beyond their own noise in 0.001% of 
 
 **200 fps with this picture is out of reach** on this machine: that is 5 ms a frame, and the card needs about 16.
 
+## The slow frames: looked for a stall, there is none
+With the patch, one frame in 100 still takes about 1.4 times as long as the usual one. From a recorder inside the patch's DLL (Low, patch on, standing still, four pieces of about 14 s): slow and normal frames hold **the same work** (about 4,650 calls written down in both), and the main thread is off the processor for only 1.0 to 1.4 ms. Its clock is lower (1.3 to 1.4 instead of 1.7 GHz) and the same work takes 16 to 29% more clocks. Processor and card share a tight power budget here; that this is the whole reason is likely, not proven. A PC with more power for the processor should show fewer of them.
+
+**A real waste in the engine, and why its fix is not in the patch.** Ten worker threads all listen to the same 13 "there is work" events. Every single job wakes all ten, one gets it, the others search and go back to sleep: about 48,000 thread switches a second. Letting only some of them listen (the rest stay on their own event, a watcher calls them back when a job waits too long), patch against patch with this fix, in turns inside one start:
+
+| | Patch | With the worker fix | 1% low |
+|---|---|---|---|
+| Ultra, turning (5 runs a side) | 53.6 fps | 53.3 (-0.6%) | 36.4 to 35.4 |
+| Ultra, sprinting (5) | 54.6 | 55.2 (+1.2%) | 36.9 to 37.1 |
+| Low, turning, first series (5) | 83.5 | 79.3 (-5.1%) | 48.9 to 46.8 |
+| Low, turning, long series (12) | 84.8 | 88.4 (+4.2%, standard error 1.1) | 52.7 to 53.1 |
+| Low, sprinting (5) | 83.5 | 84.9 (+1.6%) | 49.4 to 51.5 |
+
+On Low the game keeps 5.3 instead of 6.3 cores busy and switches threads 59% less often (3 runs a side). That does not reach the slow frames, and on Ultra it does not reach the fps. It has to change lists in the engine's own memory while the game runs: too much risk for nothing on Ultra. Left out.
+
+Also without effect, Ultra, turning: asking Windows for full speed for the main and helper thread (-0.3%), the same with higher priority (+1.2%, 1% low -4.6%).
+
+**Two traps:** taking 1,000 stack samples a second of five threads slowed the game to 13 fps, and what it showed (a thread stuck fetching mouse messages) was made by the sampling. And five runs a side were not enough on Low: two series of the same comparison said -5% and +4%.
+
 ## What failed
 - **The old lab timer closes the game** without a word. That is not a reaction to a DLL as such: three starts with an own `d3d12.dll`, one with an exception handler, one with a watcher thread, one with a changed import entry, all ran on for over a minute. The likely cause is the timer writing into Direct3D's shared tables; not tested on its own. Changing the engine's own code bytes was never tried and is not needed.
 - **The switches called `Disable...`** in `defaultrenderconfig.xml` (post, sky, clouds and so on) do nothing in the released game.
