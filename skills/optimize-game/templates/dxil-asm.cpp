@@ -1,5 +1,5 @@
 /* Turns the text of a shader (what `dxc -dumpbin` prints, changed) back into a shader that Direct3D accepts. Uses dxcompiler.dll and dxil.dll of
- * the Windows SDK: dxil-asm <SDK's bin folder> <in.ll> <out.cso>. No graphics card is needed. */
+ * the Windows SDK: dxil-asm <SDK's bin folder> <in.ll> <out.cso> [original.cso]. With the original, the layout (root signature) it carries inside goes along. No graphics card is needed. */
 #include <windows.h>
 #include <dxcapi.h>
 #include <stdio.h>
@@ -22,12 +22,17 @@ static DxcCreateInstanceProc maker(const wchar_t *folder, const wchar_t *dll) {
 }
 int wmain(int argc, wchar_t **args) {
     IDxcUtils *utils; IDxcAssembler *as; IDxcValidator *v; IDxcBlobEncoding *src; IDxcOperationResult *op; FILE *f;
-    if (argc != 4) return 1;
+    if (argc < 4) return 1;
     DxcCreateInstanceProc make = maker(args[1], L"dxcompiler.dll"), sign = maker(args[1], L"dxil.dll");
     check(make(CLSID_DxcUtils, IID_PPV_ARGS(&utils)), "tools"); check(make(CLSID_DxcAssembler, IID_PPV_ARGS(&as)), "assembler"); check(sign(CLSID_DxcValidator, IID_PPV_ARGS(&v)), "validator");
     check(utils->LoadFile(args[2], nullptr, &src), "read");
     check(as->AssembleToContainer(src, &op), "assemble");
     IDxcBlob *b = result(op, "assemble");
+    if (argc > 4) {
+        IDxcContainerReflection *look; IDxcContainerBuilder *add; IDxcBlobEncoding *old; IDxcBlob *layout; UINT32 at;
+        check(make(CLSID_DxcContainerReflection, IID_PPV_ARGS(&look)), "reader"); check(make(CLSID_DxcContainerBuilder, IID_PPV_ARGS(&add)), "builder"); check(utils->LoadFile(args[4], nullptr, &old), "read"); check(look->Load(old), "original");
+        if (SUCCEEDED(look->FindFirstPartKind(DXC_PART_ROOT_SIGNATURE, &at))) { check(look->GetPartContent(at, &layout), "layout"); check(add->Load(b), "container"); check(add->AddPart(DXC_PART_ROOT_SIGNATURE, layout), "layout"); check(add->SerializeContainer(&op), "container"); b = result(op, "container"); }
+    }
     check(v->Validate(b, DxcValidatorFlags_InPlaceEdit, &op), "validate");
     result(op, "validate"); /* signed in place */
     if (_wfopen_s(&f, args[3], L"wb")) return 3;

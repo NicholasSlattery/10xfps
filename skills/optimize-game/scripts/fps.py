@@ -12,8 +12,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 if sys.version_info < (3, 10):
     sys.exit("10xfps needs Python 3.10 or newer.")
 
-from tenx import (Fail, __version__, bench, caps, changes, choose, compact, crash, display, dunia, games, github, goal, gpu, hands, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
-                  live, look, mods, patch, profile, ready, rewrite, ride, scan, scene, sensors, session, shader, storage, switch, wiki, win)
+from tenx import (Fail, __version__, actions, bench, caps, changes, choose, compact, crash, display, door, dunia, dxil, games, github, goal, gpu, hands, hunt, hw, kb, lab, launch, ledger,  # noqa: E402
+                  live, look, mods, patch, profile, ready, recipes, rewrite, ride, scan, scene, search, sensors, session, shader, storage, switch, wiki, win)
+from tenx import next as todo  # noqa: E402
 
 ME = f'python "{Path(__file__).resolve()}"'
 
@@ -144,10 +145,16 @@ def do_options(a):
     return {**o, "results": [{k: v for k, v in x.items() if k != "body"} for x in o["results"]]}, choose.text(o, ME, a.game, a.for_ or "")
 
 
+def may_install(s: dict, name: str | None) -> None:
+    """A finished patch must keep the picture at least as well as the user asked for."""
+    for n, exe in patch.ready().items():
+        if exe == exe_of(s).lower() and name in (None, n) and not ledger.permits(s["name"], keeps := ready.about(n)["keeps"]):
+            raise Fail(f"The user allows {ledger.fidelity(s['name'])}, and {n} only promises {keeps}: {ledger.LEVELS[keeps]}. Their choice stands unless they change it.")
+
+
 def do_pack(a):
     s = scan.scan(games.find(a.game))
-    if ledger.fidelity(s["name"]) == "exact":
-        raise Fail("Finished packages have no exact replay evidence.")
+    may_install(s, a.name)
     device = choose.target(a.for_) if a.for_ else (ledger.read(s["name"])["goal"] or {}).get("target")
     if not device:
         raise Fail("For which machine? --for steam-deck, or --for \"gpu=..., screen=...\".")
@@ -173,15 +180,16 @@ def do_goal(a):
         s = {**s, "resolution": []}
     hz = h["displays"][0]["max_hz"] if h["displays"] else None
     fidelity = a.fidelity or old.get("fidelity")
-    if fidelity == "exact" and start in ("finished", "tuned") and o["patches"]:
-        raise Fail("Finished patches have no exact replay evidence. Use --start own for exact rewrites.")
+    order = list(ledger.LEVELS)
+    if fidelity and start in ("finished", "tuned") and (less := [p["name"] for p in o["patches"] if order.index(ready.about(p["name"])["keeps"]) > order.index(fidelity)]):
+        raise Fail(f"{less[0]} does not promise {fidelity}, only {ready.about(less[0])['keeps']}. Use --start own, or ask the user again.")
     b = ledger.set_goal(s["name"], a.times, a.complaint, hz, bool(s["anticheat"]), a.fps, start=a.start, chose=a.user_chose, quality=a.quality, target=o["for"], fidelity=fidelity, limited=a.limited_to)
     if start == "finished":
         text = goal.finished(s, b["chose"], b["quality"], o["patches"], o["fixes"], there)
     else:
         text = goal.brief(s, h, found, b["complaint"], a.times, bench.LIMITS.get(limit_of(s["name"])), ME, ask_wiki(s["name"], s["appid"]), b["fps"] if a.fps else None, b["quality"], start or "",
                           o["differences"] + [f"Idea: {x}" for x in o["hints"]] + [f"Idea, if {x}: {y}" for x, y in o["if_so"]], there, b.get("limited") or "")
-    text += "\nOutput requirement: " + (fidelity or "exact first, then visually equivalent. Ask before trades") + "."
+    text += "\nOutput requirement: " + (f"{fidelity}: {ledger.LEVELS[fidelity]}" if fidelity else "not asked yet. Exact first; ask before anything else") + f".\nThe one next step, now and after every step: {ME} next \"{a.game}\""
     return {"brief": text, "goal": b}, text
 
 
@@ -196,8 +204,7 @@ def do_wiki(a):
 
 def do_install(a):
     s = scan.scan(games.find(a.game))
-    if ledger.fidelity(s["name"]) == "exact":
-        raise Fail("This finished patch has no exact replay evidence. Use the verified lab build.")
+    may_install(s, a.name)
     r = ready.install(s, a.name)
     L = [f"{r['name']} is in {s['name']}, with {', '.join(f'{k}={v}' for k, v in r['values'].items())}.", *(f"  {x}" for x in r["proof"])]
     if r["version"] == "moved":
@@ -270,8 +277,8 @@ def played(a, sc: dict, exe: str, inside, tmp: Path) -> list[dict]:
             raise Fail("This scene has no way back to its start: one run for each start of the game. --runs 1")
 
         def take(during):
-            if inside:
-                return lab.run(sc["name"], d.seconds, 0, True, during)
+            if inside or door.active(sc["name"]):
+                return (lab if inside else door).run(sc["name"], d.seconds, 0, True, during)
             csv = tmp / f"{a.label}-{len(list(tmp.glob(a.label + '-*.csv'))) + 1}.csv"
             with sensors.Watch() as w:
                 bench.capture(exe, round(d.seconds) + 1, 0, csv, dog, during)
@@ -319,8 +326,8 @@ def do_bench(a):
         sc = scan.scan(g)
         exe = a.process or exe_of(sc)
         now = installed(g["name"])
-        inside = lab.active(g["name"])  # then the lab counts the frames
-        names = sorted([f"{x['name']} ({x['id'][:15]})" for x in now if x is not inside and x["name"] != "lab"] + (lab.held(lab.state(g["name"]), lab.folder(g["name"])) if inside else []))
+        inside, through = lab.active(g["name"]), door.active(g["name"])  # then the lab or the door counts the frames
+        names = sorted([f"{x['name']} ({x['id'][:15]})" for x in now if x["name"] not in ("lab", "door")] + (lab.held(lab.state(g["name"]), lab.folder(g["name"])) if inside else []) + (door.on(g["name"]) if through else []))
         trade = a.trade or any(m.get("trade") for m in now)
         tmp = bench.runs_dir(g["name"]) / "raw"
         tmp.mkdir(exist_ok=True)
@@ -331,8 +338,8 @@ def do_bench(a):
         for i in range(0 if a.play else a.runs):
             print(f"Run {i + 1} of {a.runs}: play the scene. Recording {a.seconds} s of {exe} in {a.delay} s...",
                   file=sys.stderr, flush=True)
-            if inside:
-                m = lab.run(g["name"], a.seconds, a.delay, not a.background)
+            if inside or through:
+                m = (lab if inside else door).run(g["name"], a.seconds, a.delay, not a.background)
                 bench.save(g["name"], a.label, m, a.scene, names, trade, a.benchmark)
                 out.append(m)
                 continue
@@ -375,7 +382,8 @@ def do_apply(a):
         if ledger.fidelity(s["name"]) == "exact" and not a.as_chosen:
             if a.ini or trade:
                 raise Fail("Exact mode excludes settings changes and trades after the baseline.")
-            rewrite.check_install(s, a.name, a.put)
+            if not door.kept(a.name, a.put):
+                rewrite.check_install(s, a.name, a.put)
         if a.as_chosen:
             if trade or a.put:
                 raise Fail("--as-chosen is for the game's own quality settings (--ini), and nothing else in the same step.")
@@ -424,7 +432,7 @@ def do_launch(a):
              "  - does it ask about safe mode? The answer is no: safe mode can reset the settings"]
         if lab.active(g["name"]) and (st := lab.state(g["name"])).get("spot"):
             L.append(f"  - the place to go to: {st['spot']['text']}")
-        if not lab.active(g["name"]) and not s["anticheat"]:
+        if not lab.active(g["name"]) and not door.active(g["name"]) and not s["anticheat"]:
             L.append(f"  - the lab is not in it, so this start gives one answer. With `{ME} lab new \"{a.game}\"` one start gives dozens.")
         raise Fail("\n".join(L + [f"Then: {ME} launch \"{a.game}\" --told \"<what you told them>\""]))
     if lab.active(g["name"]) and not win.is_running(exe_of(s)):
@@ -636,7 +644,158 @@ def with_scene(a, g: dict, go):
         return go(d)
 
 
+def door_test() -> list[dict]:
+    r = door.selftest(say)
+    if bad := [t for t in r if not t["ok"]]:
+        raise Fail("\n".join(["The door does not work here, so it goes near no game:"] + [f"  {t['test']}: {t['got']}" for t in bad]))
+    return r
+
+
+def do_door(a):
+    g = games.find(a.game)
+    name = g["name"]
+    if a.what == "out":
+        door.out(name)
+        return {}, f"The door is out of {name}. What the search found stays in {door.folder(name)}"
+    ledger.need_goal(name, a.game)
+    ledger.touch(name)
+    if a.what == "in":
+        s = scan.scan(g)
+        door.fits(s)
+        if not door.tested():
+            say("The door was never tried on this PC, or it changed. First the pretend game, about four minutes, a small window shows up.")
+            door_test()
+        r = door.put(s)
+        return r, f"The door is in {name}. Next: {ME} next \"{a.game}\"\nOut again: {ME} door out \"{a.game}\""
+    if a.what == "steps":
+        r = door.steps(name, not a.background)
+        return r, ledger.price_text(ledger.read(name))
+    if a.what == "walls":
+        r = door.walls(name, a.rounds, not a.background)
+        return r, door.describe_walls(r)
+    if a.what == "grab":
+        r = door.grab(name, [x.lower() for x in a.values], not a.background)
+        return [str(x) for x in r], (f"{len(r)} steps saved with all they read and write ({storage.human(sum(x.stat().st_size for x in r))}). With the game closed: {ME} search \"{a.game}\""
+                                     + "".join(f"\n  {x}" for x in door.why_not(name)[-8:]))
+    if a.what == "bundle":
+        r = door.bundle(name, a.rounds, not a.background, say)
+        return r, (f"{len(r['files'])} faster shaders in use: {r['ms']:+.2f} ms a frame, {r['percent']:+.1f}%" + ("" if r["sure"] else ", inside the noise") + (f". {len(r['dropped'])} did not earn their place." if r["dropped"] else ".")
+                   + f"\nThe proof: {ME} door prove \"{a.game}\" --name <name> --scene \"<the place>\"")
+    if a.what == "set":
+        v = {}
+        for x in a.values:
+            k, _, y = x.partition("=")
+            if (k, y) not in (("thread", "0"), ("thread", "1"), ("upload", "0"), ("upload", "1"), ("twins", "0"), ("twins", "-1")):
+                raise Fail("thread=1 or 0, upload=1 or 0, twins=0 (no faster shader) or twins=-1 (all).")
+            v[k] = int(y)
+        r = door.live(name, **v)
+        return r, ", ".join(f"{k}={r[k]}" for k in ("thread", "upload", "twins")) + ". It counts within a second, in the running game."
+    if a.what == "prove":
+        if any(m.get("trade") for m in installed(name)):
+            raise Fail("Undo the installed trade before this comparison.")
+        now = [f"{x['name']} ({x['id'][:15]})" for x in installed(name) if x["name"] != "door"]
+        where = scene.label(scene.read(name, a.play)) if a.play else a.scene
+        with_scene(a, g, lambda d: door.prove(name, a.name, a.runs, a.seconds, where, now, not a.background, say, d))
+        data, text = do_bench(argparse.Namespace(what="compare", game=a.game, before=f"{a.name}-off", after=f"{a.name}-on"))
+        n = 0
+        for x in bench.read(name, f"{a.name}-on")["runs"][0]["replays"]:
+            try:
+                ledger.tried(name, x["step"], "rewrite", f"bench:{a.name}-off:{a.name}-on", what="a faster version of the shader, found by the search")
+                n += 1
+            except Fail:  # too cheap to be in the price list
+                continue
+        return data, text + (f"\n{n} shaders are in the books with this proof." if n else "")
+    if a.what == "keep":
+        r = door.keep(scan.scan(g), a.name)
+        return r, (f"Built in {r['folder']}, {r['shaders']} faster shaders. The picture: {r['level']} ({ledger.LEVELS[r['level']]}).\nClose the game, then:\n  {ME} door out \"{a.game}\"\n  {ME} apply \"{a.game}\" --name {a.name} "
+                   + " ".join(f'--put "{x}"' for x in [*r["dlls"], r["ini"]]) + f" --leaves {a.name}.log\nStart it once: the log must say `active`. These shaders are made from the user's own copy of the game: for this PC, never to be shared.")
+    log = door.folder(name) / "door.log"
+    text = "\n".join(log.read_text("utf-8", "replace").splitlines()[-40:]) if log.is_file() else "No log yet: the game has not run with the door."
+    return {"log": text}, text
+
+
+def do_search(a):
+    g = games.find(a.game)
+    name, where = g["name"], door.folder(g["name"])
+    ledger.need_goal(name, a.game)
+    ledger.touch(name)
+    if (a.show or a.text) and len(a.hash) != 1:
+        raise Fail("One shader, please.")
+    if a.show:
+        h = a.hash[0].lower()
+        (where / "text").mkdir(parents=True, exist_ok=True)
+        to = where / "text" / f"{h}.ll"
+        to.write_text(dxil.named(recipes.text_of(search.original(where, h))), "utf-8")
+        return {"file": str(to)}, (f"{to}\nChange a copy of it, then: {ME} search \"{a.game}\" {h} --text <your file>\nIt is checked on the saved frames like everything else, and the search goes on from there. "
+                                   "It is the game's own code: it stays on this PC.")
+    if win.is_running(exe_of(scan.scan(g))) and not a.beside:
+        raise Fail(f"The game is running, and the search needs the graphics card for itself: its times would be worthless. {ME} stop \"{a.game}\"")
+    limit = ledger.fidelity(name)
+    if a.near and not limit:
+        raise Fail(f"Near is the user's choice: {ledger.LEVELS['near']}. Ask, then {ME} goal \"{a.game}\" --fidelity near")
+    if a.near and limit == "exact":
+        raise Fail("The user chose exact. Only change it if they ask.")
+    mode = "exact" if limit in ("", "exact") else "near"
+    r = [search.one(where, a.hash[0].lower(), mode, tell=say, text=Path(a.text).read_text("utf-8"))] if a.text else search.run(where, a.hash, mode, say)
+    return r, search.describe(r) + f"\nThen: {ME} next \"{a.game}\""
+
+
+def do_next(a):
+    s = scan.scan(games.find(a.game))
+    d = todo.decide(todo.gather(s, timer_fits(s), rungs(s)))
+    return d, todo.describe(d, ME, a.game)
+
+
+def do_act(a):
+    g = games.find(a.game)
+    name = g["name"]
+    if a.what == "list":
+        every = [actions.read(name, x) for x in actions.names(name)]
+        return {"actions": every, "presets": actions.presets(name)}, "\n".join([*map(actions.describe, every), *(f"preset {x}" for x in actions.presets(name))]) or (
+            f"Nothing yet. The most useful one, shown once by the user: {ME} act teach \"{a.game}\" {actions.LOAD} --text \"from the main menu into the newest save, until I can walk\"")
+    s = scan.scan(g)
+    exe = exe_of(s)
+    if a.what == "preset" and a.save:
+        actions.save_preset(name, a.name, a.ini, a.file, Path(s["exe"]).parent)
+        return {}, f"Preset {a.name} saved. It goes in with: {ME} act preset \"{a.game}\" {a.name} --as-chosen (before the first measurement), --same-picture or --trade \"<what gets worse>\""
+    if a.what == "preset":
+        p = actions.preset(name, a.name)
+        if win.is_running(exe):
+            raise Fail("Close the game first: it writes its settings when it ends.")
+        ledger.need_goal(name, a.game)
+        if a.as_chosen:
+            ledger.as_chosen(name)
+        elif ledger.fidelity(name) == "exact":
+            raise Fail("Exact mode excludes settings changes and trades after the baseline.")
+        elif a.trade:
+            ledger.lock(name, a.game, f"a trade ({a.trade})", a.user_asked, timer_fits(s), rungs(s))
+        elif not a.same_picture:
+            raise Fail("Does this preset change the picture? --as-chosen, --same-picture, or --trade \"<what gets worse>\".")
+        for m in installed(name):
+            if m["name"].startswith("preset-"):
+                changes.undo(m["id"])
+        m = changes.apply(s, f"preset-{a.name}", [f"{x}={y}" for x, y in p["files"]], p["ini"], trade=a.trade or "")
+        return m, f"Preset {a.name} is set. Undo with: {ME} undo {m['id']}"
+    scene.allowed(s)
+    if a.what in ("teach", "write"):
+        r = actions.teach(name, exe, a.name, a.text, a.mark, tell=say) if a.what == "teach" else actions.write(name, exe, a.name, a.text, a.steps)
+        return r, actions.describe(r)
+    scene.guard(s, a.saves, a.no_saves or "")
+    if a.what == "recover":
+        r = actions.recover(g, s["exe"], a.end_frozen or "", say)
+        if ledger.read(name)["goal"]:
+            ledger.launched(name, r["seconds"])
+        return r, (f"! {r['problem']}" if r["problem"] else f"{exe} runs again" + (", ended by force before" if r["forced"] else "")
+                   + (", and the save is loaded." if r["loaded"] else f". Load the save by hand. Next time {ME} act teach \"{a.game}\" {actions.LOAD} spares you that."))
+    r = actions.do(name, a.name, say)
+    shot = win.shots(exe, scene.folder(name), "now")[0]
+    return {**r, "shot": str(shot)}, f"{a.name} done in {r['seconds']:g} s: {shot}" + ("\nThat was its first time, and it learned the screens. Look at the picture: is this where it should end?" if r["first_time"] else "")
+
+
 def do_lab(a):
+    if a.what == "selftest" and a.only == "door":
+        r = door_test()
+        return r, f"All {len(r)} checks passed: the door works on this PC."
     if a.what == "selftest":
         r = lab.selftest(lambda x: print(x, file=sys.stderr, flush=True), a.api, a.bits, "warp" if a.warp else "hw", a.only)
         if not r["ok"]:
@@ -831,14 +990,23 @@ def do_session(a):
         r = switch.turns(name, a.seconds, say)
         return r, switch.describe(r)
     s = scan.scan(g)
+    if a.what == "ready" and not a.lab and s["bits"] == 64 and "d3d12" in [*s["apis"], *s["apis_possible"]] and not switch.installed(name):  # it records more, and lives in games that the old timer closed
+        if door.active(name):
+            return {"door": True}, f"The recorder is in {name} already (the door)."
+        return do_door(argparse.Namespace(what="in", game=a.game))
     if a.what == "ready":
         r = session.prepare(s, say)
         return r, (f"The recorder is in {name}" + (" already" if r["already"] else f" (as {r['proxy']}.dll)") + (f", with the {r['timer']} timer for graphics steps." if r["timer"] else ", counting frames; no graphics timer.")
                    + f"\nThen, while the user plays: {ME} session record \"{a.game}\"\nOut again: {ME} lab off \"{a.game}\"")
     if a.presentmon:
-        r = session.external(name, Path(exe_of(s)).name, a.minutes, say)
+        r = session.external(name, Path(exe_of(s)).name, a.minutes or 60, say)
         return r, session.describe(r) + "\nPresentMon only. GPU work overlap is unknown."
-    r = session.record(name, a.minutes, a.wait, tell=say)
+    if door.active(name):
+        r = door.record(name, a.minutes or 10, a.wait, say)
+        if r.get("price"):
+            ledger.price_gpu(name, r["price"], f"{r['play_seconds'] / 60:.0f} minutes of real play, session {r['name']}", drawn_by="d3d12")
+        return r, session.describe(r) + f"\n{r['saved']} steps saved for the search. The prices of real play are in the books.\nNext: {ME} next \"{a.game}\""
+    r = session.record(name, a.minutes or 60, a.wait, tell=say)
     return r, session.describe(r) + f"\nWhat every step cost in real play, into the books: {ME} price \"{a.game}\" --session {r['name']}"
 
 
@@ -1174,7 +1342,7 @@ def main(argv=None) -> int:
     c.add_argument("--fps", type=float, help="the frame rate to reach; without it, what the screen can show")
     c.add_argument("--limited-to", metavar="WHAT", help="the user holds the machine back on purpose: \"30 W\", \"battery\", \"60 percent power\". It makes a target hard that is already reached")
     c.add_argument("--quality", choices=choose.QUALITY, help="the picture quality the user wants to play at; set before the first measurement")
-    c.add_argument("--fidelity", choices=["exact", "visual", "trade"], help="strictest allowed difference: exact replay only, visually equivalent, or disclosed trades")
+    c.add_argument("--fidelity", choices=list(ledger.LEVELS), help="the largest allowed difference. " + "; ".join(f"{k}: {v}" for k, v in ledger.LEVELS.items()))
     c.add_argument("--start", choices=list(choose.STARTS), help="what the user chose: " + "; ".join(f"{k} = {v}" for k, v in choose.STARTS.items()))
     c.add_argument("--user-chose", metavar="WORDS", help="with --start finished: their own words")
     c.add_argument("--for", dest="for_", metavar="MACHINE", help="it is for another machine: steam-deck, or \"gpu=..., vram=8, screen=1920x1080, hz=144\"")
@@ -1349,7 +1517,7 @@ def main(argv=None) -> int:
     x.add_argument("--api", default="d3d11", choices=["d3d11", "d3d9", "d3d9ex", "gl"])
     x.add_argument("--bits", type=int, default=64, choices=[64, 32])
     x.add_argument("--warp", action="store_true", help="without a graphics card")
-    x.add_argument("--only", default="", choices=["code", "d3d11", "d3d12", "scene"], help="one part, while working on it; does not count as passed. scene: presses keys, so hands off")
+    x.add_argument("--only", default="", choices=["code", "d3d11", "d3d12", "scene", "door"], help="one part, while working on it; does not count as passed. scene: presses keys, so hands off. door: the Direct3D 12 door and the shader search, tested apart from the rest")
     c = cmd("scene", do_scene, "a benchmark of your own from real play, for games whose benchmark is missing or draws something else: it plays itself, again and again, and checks that it went the same way")
     b = c.add_subparsers(dest="what", required=True)
     for name, text in (("record", "the user plays it once and presses a key at the start, at the end, and back at the start"), ("write", "make it from steps, for an agent that plays by itself"),
@@ -1393,11 +1561,66 @@ def main(argv=None) -> int:
         if name in ("show", "against"):
             x.add_argument("--name", help="which session; the newest without it")
         if name == "record":
-            x.add_argument("--minutes", type=float, default=60)
+            x.add_argument("--minutes", type=float, help="of real play with the door in the game (10), else of recording (60)")
             x.add_argument("--presentmon", action="store_true", help="external frame times for a running game, no GPU pass timing")
             x.add_argument("--wait", type=float, default=600, metavar="S", help="for the game to start")
+        if name == "ready":
+            x.add_argument("--lab", action="store_true", help="the lab's recorder instead of the door, for a 64-bit Direct3D 12 game")
         if name == "turns":
             x.add_argument("--seconds", type=float, default=160)
+    c = cmd("next", do_next, "the one next step for this game, from the files. Run it whenever you do not know what to do, and after every step")
+    c.add_argument("game")
+    c = cmd("door", do_door, "a door between a 64-bit Direct3D 12 game and Windows: prices, walls, saved frames, faster shaders, all in one start")
+    b = c.add_subparsers(dest="what", required=True)
+    for name, text in (("in", "put it into the closed game"), ("out", "take it out again"), ("steps", "what every graphics step costs right now"), ("walls", "leave out each step in turns, then all: what is each worth, and what holds the game up at the end?"),
+                       ("grab", "save the dearest compute steps with everything they read and write, for the search"), ("bundle", "all faster shaders at once against none; halves only where they lose"),
+                       ("set", "thread=1 upload=1 twins=-1: what is on in the running game"), ("prove", "everything that is on against nothing, 3 runs a side, in one start"), ("keep", "what is on as a build of its own, without the recording"), ("log", "the end of its log")):
+        x = b.add_parser(name, parents=[common], help=text, description=text)
+        x.add_argument("game")
+        if name in ("grab", "set"):
+            x.add_argument("values", nargs="*", metavar="HASH" if name == "grab" else "KEY=VALUE")
+        if name in ("walls", "bundle"):
+            x.add_argument("--rounds", type=int, default=4 if name == "walls" else 8)
+        if name in ("prove", "keep"):
+            x.add_argument("--name", required=True)
+        if name == "prove":
+            x.add_argument("--scene", default="", help="the save, the place, where you look")
+            x.add_argument("--play", metavar="SCENE", help="a scene of your own plays itself")
+            x.add_argument("--runs", type=int, default=3)
+            x.add_argument("--seconds", type=float, default=20)
+        if name in ("steps", "walls", "grab", "bundle", "prove"):
+            x.add_argument("--background", action="store_true", help="do not mind when another window is in front")
+    c = cmd("search", do_search, "with the game closed: hundreds of versions of each saved shader, checked on real frames; the fastest right one stays")
+    c.add_argument("game")
+    c.add_argument("hash", nargs="*", help="only these; all saved ones without it")
+    c.add_argument("--near", action="store_true", help=ledger.LEVELS["near"] + ". The user's choice")
+    c.add_argument("--show", action="store_true", help="write the shader's own text to a file, to change it by hand")
+    c.add_argument("--text", metavar="FILE", help="start from your changed text")
+    c.add_argument("--beside", action="store_true", help="although the game is running; the times are worth little")
+    c = cmd("act", do_act, "ready-made actions in the game: load the save, set a preset, come back after a freeze")
+    b = c.add_subparsers(dest="what", required=True)
+    for name, text in (("teach", "the user does it once, between two presses of F8"), ("write", "make one from steps"), ("do", "play it, and check that the game shows its end"), ("list", "what there is"),
+                       ("preset", "save or set a graphics preset, with undo"), ("recover", "from frozen, crashed or closed back into the save")):
+        x = b.add_parser(name, parents=[common], help=text, description=text)
+        x.add_argument("game")
+        if name in ("teach", "write", "do", "preset"):
+            x.add_argument("name", help=f"such as {actions.LOAD}" if name != "preset" else "such as ultra")
+        if name in ("teach", "write"):
+            x.add_argument("--text", required=True, help="where it starts and where it ends")
+        if name == "teach":
+            x.add_argument("--mark", default="f8", help="the key that says `here`")
+        if name == "write":
+            x.add_argument("--steps", nargs="+", required=True, metavar="STEP", help="key:enter  hold:w:2  look:900:0:0.8  click:left:0.5,0.4  wait:2")
+        if name == "preset":
+            x.add_argument("--save", action="store_true", help="save it instead of setting it")
+            x.add_argument("--ini", action="append", default=[], metavar="FILE::SECTION::KEY=VALUE")
+            x.add_argument("--file", action="append", default=[], help="a whole config file, as it is now")
+            picture(x)
+        if name == "recover":
+            x.add_argument("--end-frozen", metavar="WORDS", help="the user allowed ending a frozen game by force: their words")
+        if name in ("do", "recover"):
+            x.add_argument("--saves", action="append", default=[], metavar="FOLDER", help="where the game keeps its saves, if the guess is wrong")
+            x.add_argument("--no-saves", metavar="WHY", help="there is nothing to lose, and how you know")
     c = cmd("keys", do_keys, "the switches of the installed patch, and what they do; key=0 switches one off, also while the game runs")
     c.add_argument("game")
     c.add_argument("values", nargs="*", metavar="KEY=VALUE")

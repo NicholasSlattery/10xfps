@@ -12,6 +12,7 @@ source: own measurements on one PC, game version 1.8.0 from Ubisoft Connect; 4 r
 All numbers, unless a section says otherwise: RTX 4060 laptop, i9-13900H held at about 22.5 W by Windows' power saving mode, 2560x1600 native, no upscaling, no generated frames. With full power the card is the limit on every preset, see "All four presets".
 
 ## What to do to get more fps
+0. **`fps install "Far Cry 6"`**: the engine patch below, +9 to +11% at the same settings and the same picture. Two rounds: the first start hands over the game's shaders. The build is the measured code cleaned up; its self test passes, nobody has played with it yet.
 1. **Graphics Quality on Low, ray tracing off** (menu; Low leaves ray tracing and anti-aliasing on, switch them off yourself). +51% over Ultra with ray tracing.
 2. **Go below Low.** Close the game, `fps below-low "Far Cry 6" --user-asked "<their words>"`. +11 to +18% on top. It adds `data_final/pc/patch.fat` and `patch.dat`, made from your own copy; no file of the game is changed and no code is loaded. `fps undo` takes it out.
    **It is a lower setting, not a faster engine:** roofs and nets lose parts from a few metres on, small things and grass go, palms look rough, shadows and water get coarse. A net that is not drawn still stops you.
@@ -70,7 +71,8 @@ Picture: averages of stock and patch differ beyond their own noise in 0.001% of 
 
 **Looked at and not worth it** (still Ultra): leaving out all rebuilds of the ray tracing geometry +0.1% (3 rounds, it runs beside the rest); no reflection probes at all 0.07 ms; 94,000 single descriptor copies a frame, 4 of 5 of them the same empty placeholder, under 1%; water, anti-aliasing and lighting shaders already skip what they can. Open: 498 calls a frame in which the card waits for itself. Leaving most out gave +9% standing with a wrong order (3 rounds, a ceiling, not a fix); about 155 could go safely, worth perhaps 2 to 3%, but one mistake is a broken picture.
 
-**200 fps with this picture is out of reach** on this machine: that is 5 ms a frame, and the card needs about 16.
+**What stands between this and 200 fps:** 5 ms a frame, and the card needs about 16 for this picture. So the card's own steps are the wall here, and only a few of them were rewritten so far. Nobody has yet left out every step in turns in this game (`fps door walls`), and nobody has replaced one of the big ones
+(shadows, G-buffer, ray tracing) whole. That is where to go on.
 
 ## All four presets with full power, and eight faster shaders
 The same laptop in Windows' performance mode (card 65 to 87 W, processor 23 to 38 W), native 2560x1600, Armonía in daylight, original save. Three versions in turns inside one start per preset: stock (the patch's parts switched off), the patch above, the patch with eight rewritten compute shaders. Turning 5 runs a side, sprinting and standing 4.
@@ -104,13 +106,16 @@ The patch against stock never overlaps inside a preset. The eight shaders alone 
 | Fog lighting, small (550ecbd830f5b65e) | Medium, Low | -3 to -4% | none |
 | Adding up the fog (bd935853f832d8f7) | all | -4 to -13% | none |
 
+**What `fps install` ships:** seven of the eight, as lists of edits that make each shader again from the user's own copy. Adding up the fog is left out, it gave nothing in the game. In the replay the rebuilt ones are as good or better: sky and fog -21 and -20%, clouds -22%, motion -50%, main lighting -6%, fog lighting -7%, small -5% (one saved
+frame or more each; at most one storage step off, clouds, motion, main lighting and the small fog lighting not at all). In the game they were not measured again.
+
 - **Sky and fog:** it works out sunlight and moonlight for every point, all day, although one is 100,000 times weaker. The weaker one is skipped then, sun or moon. Seen by day only; at dusk both are worked out as before.
 - **Motion:** it read the motion texture for every point and threw the value away for everything that does not move by itself.
 - **What gave nothing:** flattening loops, fixed powers as products, fewer barriers in the classifying steps. The driver does the first two itself, and most full screen steps wait for the card's memory, not for arithmetic. A read that is not needed is worth more than a hundred sums.
 - **Clouds on the second queue** (beside the shadows): Ultra +0.16 ms a frame won, High -0.61, Medium -0.57, Low -0.35. Left out.
 - **Held-back waits:** 0.02 ms. **Ubisoft's overlay** draws one full screen layer a frame, about 0.14 ms (1 to 1.5% on High to Low), also when nothing of it is on screen. Switching it off in Ubisoft Connect was not measured.
 
-Picture on Low, 13 pictures of stock and 11 of the new version (one with the hero inspecting the rifle left out): 0.031% of the points differ beyond their own noise, stock and stock 0.038%. The finished build ran about 4 minutes on Ultra with map and menu. Not tried with the new shaders: night, rain, the city, an evening of play.
+Picture on Low, 13 pictures of stock and 11 of the new version (one with the hero inspecting the rifle left out): 0.031% of the points differ beyond their own noise, stock and stock 0.038%. That build ran about 4 minutes on Ultra with map and menu. Not tried with the new shaders: night, rain, the city, an evening of play.
 
 **Now and then a start hangs** in the game's own loading screen, once also without any file of ours. Cause unknown.
 
@@ -134,7 +139,7 @@ Also without effect, Ultra, turning: asking Windows for full speed for the main 
 **Two traps:** taking 1,000 stack samples a second of five threads slowed the game to 13 fps, and what it showed (a thread stuck fetching mouse messages) was made by the sampling. And five runs a side were not enough on Low: two series of the same comparison said -5% and +4%.
 
 ## What failed
-- **The old lab timer closes the game** without a word. That is not a reaction to a DLL as such: three starts with an own `d3d12.dll`, one with an exception handler, one with a watcher thread, one with a changed import entry, all ran on for over a minute. The likely cause is the timer writing into Direct3D's shared tables; not tested on its own. Changing the engine's own code bytes was never tried and is not needed.
+- **The old lab timer closes the game** without a word. The door (`references/direct3d12-door.md`) does not: it is this patch's own way in. That is not a reaction to a DLL as such: three starts with an own `d3d12.dll`, one with an exception handler, one with a watcher thread, one with a changed import entry, all ran on for over a minute. The likely cause is the timer writing into Direct3D's shared tables; not tested on its own. Changing the engine's own code bytes was never tried and is not needed.
 - **The switches called `Disable...`** in `defaultrenderconfig.xml` (post, sky, clouds and so on) do nothing in the released game.
 - **Two values crash it:** `DisableShadow` with `DisableShadowGen` and a tiny shadow atlas, and `EnvironmentMapLOD=4`.
 - Alone, each within the noise: shadow map size and range, water, ambient light off, post effects off, fog, sky, terrain. All of them together: +5% (3 rounds).

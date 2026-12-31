@@ -11,7 +11,8 @@ BRIEF = """\
 The target is deliberately absurd. Do not negotiate it down, and do not report that it is unrealistic before
 `fps quit-check {arg}` passes. Work as if a {times} win is hidden in this game and nobody has told you where.
 Say {times} in every status. The screen's refresh rate is a milestone on the way there, not a smaller goal to settle for.
-"GPU-bound", "CPU-bound" and "already well optimized" are not answers: name the step, its milliseconds, and what you tried on it.
+"GPU-bound", "CPU-bound", "out of reach" and "already well optimized" are not answers: name the step, its milliseconds, and what you tried on it. A wall is a place to work at.
+**The one next step, always: `fps next {arg}`.**
 {proof}
 {permission}
 What is not fine: a number you did not measure, a change you cannot undo, or anything that touches anti-cheat.
@@ -33,7 +34,8 @@ this mistake is an agent that optimized cold launch when the user had complained
 
 {limited}{start}## Scoreboard
 1. `fps bench run {arg} --label baseline --scene "<the exact spot>"` after one throwaway warm-up lap. 3 runs.
-2. One change at a time, then `{prove}`.
+2. **Big first.** The first three attempts each aim at 15% of the frame or more. It fails? Then half of it. Nothing under 3% gets a start of the game for itself.
+   All winners go in together, then `{prove}`. Only a bundle that loses is taken apart.
 3. It only counts when that says **better**. "Feels smoother" does not count, and neither do generated frames
    or a lower resolution the user did not agree to.
 4. The first idea is tested inside the running game within 15 minutes. Reading more is not a reason to wait.
@@ -74,9 +76,9 @@ measured is better than a small one that is safe.
 test). Nobody got there by making effects 5% cheaper: somebody asked why a physics library runs on ONE core, and replaced it. No price list shows that, and no
 "what if it were free" does. Ask it of every library, thread, lock and wait in this game."""
 UPPER = """\
-3. **Fix the code.** This is the job, and it happens in one start of the game (references/write-your-own-fix.md):
-   `fps lab new {arg}`, then `fps price {arg}` for what every step costs, then from the top of that list `fps lab try`: first "what if it were
-   free?", then a cure, 5 to 20 seconds each. Before that and after every win: `fps hunt {arg}`, for the one thing that is broken rather than expensive.
+3. **Fix the code.** This is the job. All hooks go in at once (`fps session ready {arg}`), the user plays ten minutes, and the recording says where the time goes. Then the walls, then the search with the game closed
+   (64-bit Direct3D 12: references/direct3d12-door.md), or `fps lab new {arg}` and `fps lab try` from the top of the price list: first "what if it were free?", then a cure, 5 to 20 seconds each
+   (references/write-your-own-fix.md). After every win: `fps hunt {arg}`, for the one thing that is broken rather than expensive.
    Each of the three dearest steps gets a replacement, parallel implementation or replay-verified rewrite. For recurring hitches profile the producer of the wait. Try preloading identical assets and cached pipelines.
    Start with `fps rewrite new {arg}` and references/exact-rewrites.md. Capture real calls and effects, try competing implementations, reject mismatches, then prove the winner in the game. Reprice after each win.
    Agents have shipped this: Oblivion Remastered, Total War: ATTILA, legacy PhysX.

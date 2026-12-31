@@ -18,6 +18,9 @@ GONE = 0.5  # a step is cured when this much of its cost is gone. Less is a gain
 FIRST = 900  # seconds from the goal to the first idea in the running game
 CAREFUL = ("machine", "driver", "launch options")  # with anti-cheat this is all there is, and all of it is to be gone through
 SMALL = 0.02  # a step under 2% of the frame is not worth a rung
+BIG = 0.15  # of the frame: a first attempt aims at least this high
+LEVELS = {"exact": "byte for byte the same on replayed frames", "near": "no stored value more than one step off on replayed frames, nothing that adds up over time, and the picture check passes standing still and in motion",
+          "visual": "nobody sees a difference, standing still and in motion", "trade": "disclosed differences too, once the rest is done"}
 STATUS = 600  # seconds between two status lines to the user
 TRADE = re.compile(r"dlss_?g|sl\.dlss_g|frame_?gen|fsr3?_?fg|xess?_?fg|libxess_fg|lossless|lsfg|dlssg_to", re.I)
 
@@ -71,6 +74,12 @@ def fidelity(game: str) -> str:
     return (read(game)["goal"] or {}).get("fidelity") or ""
 
 
+def permits(game: str, level: str) -> bool:
+    """May something of this level go in? The user's choice is a ceiling. Nothing chosen: everything but a trade, and that has a lock of its own."""
+    order, mine = list(LEVELS), fidelity(game)
+    return not mine or order.index(level) <= order.index(mine)
+
+
 def results(game: str) -> list[dict]:
     """Everything recorded with 3 runs or more, oldest first."""
     out = []
@@ -110,7 +119,7 @@ def was_there(b: dict) -> dict | None:
     """The user's number was already on the screen before anything was done? Then reaching it is no result."""
     every = [r for r in results(b["game"]) if not r["trade"]]
     first = every[0] if every else None
-    plain = first is not None and not [x for x in first["installed"] or [] if x != "lab"]
+    plain = first is not None and not [x for x in first["installed"] or [] if x not in ("lab", "door")]
     return first if plain and first["fps"] >= 0.97 * b["goal"]["fps"] else None
 
 
@@ -160,6 +169,38 @@ def price_gpu(game: str, r: dict, source: str, drawn_at: str = "", drawn_by: str
     b["prices"]["gpu"] = {"from": source, "api": drawn_by, "fps": side["fps"], "frame_ms": round(1000 / side["fps"], 2) if side["fps"] else 0, "at": time.time(), "steps": steps[:60], "drawn_at": drawn_at,
                           "busy": round(side["graphics_ms"] * side["fps"] / 1000, 2) if side.get("graphics_ms") and side["fps"] else None}
     write(b)
+
+
+def walls(game: str, w: dict) -> None:
+    """What the frame gains without each step, from the door's sweep: a free test of every step at once. And what is left without all of them: the wall."""
+    b, base = read(game), w["base"]
+    if not b["goal"]:
+        return
+    if e := w["groups"].get("everything"):
+        b["walls"] = {"at": time.time(), "base": round(base, 3), "left": round(e["left"], 3)}
+    have = {s["step"] for s in b["prices"].get("gpu", {}).get("steps", [])}
+    for name, g in w["groups"].items():
+        kind, _, x = name.partition("-")
+        step = f"compute {x}" if kind == "compute" else f"draw @{x}"
+        if step not in have:
+            continue
+        found = "faster" if g["sure"] and g["ms"] > 0 else "nothing" if abs(g["ms"]) + 2 * g["error"] < 0.015 * base else ""
+        if found:
+            b["tries"].append({"step": step, "cure": "free", "result": found, "gain": round(g["ms"] / max(g["left"], 0.01), 4), "free": True, "note": "left out by the door", "what": "left out by the door", "proof": f"door:{int(w['at'])}",
+                               "own": round(g["ms"] / max(g["left"], 0.01), 4), "why_not": "", "at": time.time()})
+    write(b)
+
+
+def wall(b: dict) -> str | None:
+    """The side that no graphics step can get the goal past, and nobody attacked it yet? A wall is a place to work at, never a reason to stop."""
+    w = b.get("walls")
+    if not w or w["left"] <= 1000 / b["goal"]["fps"] and w["left"] <= 0.5 * w["base"]:
+        return None
+    cpu = {s["step"] for s in b["prices"].get("cpu", {}).get("steps", [])}
+    if any(not t["free"] and t["result"] != "nothing to do" and (t["step"] in cpu or t["step"].startswith("hunt")) for t in b["tries"]):
+        return None
+    return (f"THE WALL, and nobody attacked it: with every graphics step left out a frame still takes {w['left']:.1f} ms ({1000 / w['left']:.0f} fps). That is the engine's own code. Go at its largest part: `fps hunt`, the dearest function of the CPU price list, "
+            "the thread everybody waits for. Split it, move it, replace it. \"Out of reach\" is not a finding before that was measured.")
 
 
 def hunted(game: str, leads: list[dict], profiled: bool) -> None:
@@ -298,13 +339,15 @@ def _proof(game: str, proof: str, hunt: bool = False) -> dict:
                 best = next((x for x in r["rows"][1:] if x["verdict"] == "better"), r["rows"][-1])
         return {"result": {"better": "faster", "worse": "slower"}.get(best["verdict"], "nothing"), "gain": round(best["change"], 4), "free": False, "note": f"{best['metric']}, {before} -> {after}", "bench": True, "trade": bool(data.get("trade")),
                 "metric": best["metric"], "replays": refs, "fidelity": samples[0].get("fidelity", "unclassified"),
-                "lab": "lab" in (bench.read(game, after).get("installed") or []), "together": len(set(bench.read(game, after).get("installed") or []) - set(bench.read(game, before).get("installed") or []))}
+                "parts": samples[0].get("parts") or {}, "lab": bool({"lab", "door"} & set(bench.read(game, after).get("installed") or [])), "together": len(set(bench.read(game, after).get("installed") or []) - set(bench.read(game, before).get("installed") or []))}
     raise Fail("--proof is lab:<number of the try> or bench:<label before>:<label after>.")
 
 
 def _own_gain(b: dict, step: str, cure: str, p: dict, proof: str) -> float:
     """What this cure gave on this step. A proof of five changes at once belongs to all five together, and to none of them alone."""
     from . import lab
+    if step in (p.get("parts") or {}):  # the replay measured this shader alone
+        return p["parts"][step]
     others = [t["step"] for t in b["tries"] if t["proof"] == proof and t["step"] != step]
     if not p.get("bench") or p["result"] != "faster" or (p["together"] < 2 and not others):
         return p["gain"]
@@ -324,8 +367,11 @@ def tried(game: str, step: str, cure: str, proof: str, why_not: str = "", what: 
     name = step if b["goal"]["careful"] else match(b, step)
     if p.get("replays") and not any(x["step"] == name for x in p["replays"]):
         raise Fail("This replay belongs to a different step.")
-    if p.get("bench") and b["goal"].get("fidelity") == "exact" and cure in ("rewrite", "replace", "parallel") and not p.get("replays"):
-        raise Fail("Exact rewrites need a lab proof with --exact project/candidate.")
+    if p.get("bench") and b["goal"].get("fidelity") in ("exact", "near") and cure in ("rewrite", "replace", "parallel"):
+        if not p.get("replays"):
+            raise Fail("That needs replayed frames as evidence: `fps door prove`, or `fps lab prove` with --exact project/candidate.")
+        if not permits(game, p["fidelity"]):
+            raise Fail(f"The user allows {b['goal']['fidelity']}, and this proof is {p['fidelity']}.")
     if any(x["step"] == name and x["proof"] == proof for x in b["tries"]):
         raise Fail("That result is in the books already.")
     side, price = next(((w, s) for w, l in b["prices"].items() for s in l["steps"] if s["step"] == name), ("", None))
@@ -426,10 +472,10 @@ def winner(b: dict) -> str | None:
     wins = [t for t in b["tries"] if t.get("lab") and t.get("bench") and t["result"] == "faster" and not t.get("trade")]
     if not wins:
         return None
-    mine = [m for m in changes.history() if m["game"] == b["game"] and not m["undone"] and m["name"] != "lab" and any(f["path"].lower().endswith(".dll") for f in m.get("files", []))
+    mine = [m for m in changes.history() if m["game"] == b["game"] and not m["undone"] and m["name"] not in ("lab", "door") and any(f["path"].lower().endswith(".dll") for f in m.get("files", []))
             and m.get("leaves") and m.get("t", 0) / 1e9 > max(t["at"] for t in wins)]
     if not mine:
-        return "What won in the lab is not in the user's game yet: `fps lab keep`, close the game, `fps lab off`, `fps apply`, then one start."
+        return "What won in the lab is not in the user's game yet: `fps lab keep` or `fps door keep`, close the game, take the lab or the door out, `fps apply`, then one start."
     return _ran(mine[-1])
 
 
@@ -439,6 +485,8 @@ def _ran(m: dict) -> str | None:
     if not logs:
         return f"{m['name']} is installed, but the game has not run with it once. Start it, look, and read its log: only then does the user have it."
     texts = [p.read_text("utf-8", "replace") for p in logs]
+    if any("loaded: thread 1" in t and "active: helper thread" not in t for t in texts):
+        return f"{m['name']} runs, but its log never says `active`: the helper thread did not start. Play until the game draws its world. Still not? Then that part does nothing here."
     if any("NOT active" in t for t in texts):
         return f"{m['name']} runs, but its log says NOT active for a part of it. Fix that, or take the part out."
     calls = [x.rsplit(":", 1)[1].strip() for t in texts for x in t.splitlines() if x.startswith("used so far:")]
@@ -504,6 +552,8 @@ def quit_check(game: str, timer: bool, rungs: tuple = (), final: bool = True) ->
                                                                                  "and nobody checked that it is like the real game: `fps bench same`."))
     if final and (lab.folder(game) / "state.json").is_file() and lab.active(game):
         no.append("The lab is still in the game. What won belongs in a patch of its own: `fps lab keep`, `fps lab off`, `fps apply`, and one look that it does the same.")
+    elif final and any(m["game"] == game and m["name"] == "door" and not m["undone"] for m in changes.history()):
+        no.append("The door is still in the game, with all of its recording. What won belongs in a build of its own: `fps door keep`, `fps door out`, `fps apply`, then one start.")
     elif final and (w := winner(b)):
         no.append(w)
     full, there = fps >= 0.97 * target, was_there(b)
@@ -535,6 +585,8 @@ def quit_check(game: str, timer: bool, rungs: tuple = (), final: bool = True) ->
             no.append(f"No {which.upper()} price list. \"{which.upper()}-bound\" is not a finding, it is where to look. {how}")
         elif wins and p["at"] < max(wins):
             no.append(f"The {which.upper()} price list is older than the last win. After a win the order changes: make it again.")
+    if w := wall(b):
+        no.append(w)
     if not b.get("hunt"):
         no.append("Nobody looked for the ONE broken thing yet: `fps hunt`. Trimming steps gives percents. A library that runs on one core, a lock, a wait: that is where the 10x cases came from.")
     for x in (b.get("hunt") or {}).get("leads", []):
@@ -570,7 +622,7 @@ def stop(game: str, words: str) -> None:
 
 def lock(game: str, arg: str, kind: str, user_asked: str | None, timer: bool, rungs: tuple = ()) -> None:
     """Settings that lower the picture, and generated frames, wait until the real work is done. Or until the user asks for them."""
-    if fidelity(game) in ("exact", "visual"):
+    if fidelity(game) in ("exact", "near", "visual"):
         raise Fail("The user's fidelity choice excludes trades. Only change it if the user asks.")
     if user_asked:
         return
@@ -674,7 +726,7 @@ def report(game: str, changes: list[dict]) -> str:
             t = group[0]
             if t.get("replays"):
                 for x in t["replays"]:
-                    L.append(f"- {proof} · {x['name']} · exact on {sum(x['counts'].values())} replay cases for {x['target']}. Only the recorded fields were checked.")
+                    L.append(f"- {proof} · {x['name']} · " + (f"at most {n} step{'s' if n > 1 else ''} off" if (n := x.get("steps_off")) else "exact") + f" on {sum(x['counts'].values())} replay cases for {x['target']}. Only the recorded fields were checked.")
             else:
                 L.append(f"- {proof} · {t.get('fidelity', 'unclassified')}. No byte comparison recorded.")
     L += ["", "## Seen inside one run only, not proven"] + ([f"- {t['what']}: {t['gain']:+.0%}" for t in explored] or ["- none"])
