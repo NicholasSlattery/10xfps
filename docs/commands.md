@@ -7,14 +7,18 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | | |
 |---|---|
 | `games` `scan` `hw` | what is installed, what it is made of, what your PC is doing wrong |
-| `install` | puts a finished, measured patch into a game: one command, with undo. So far for Metro Exodus Enhanced Edition and Alien: Isolation |
+| `install` | puts a finished, measured patch into a game: one command, with undo. So far for Metro Exodus Enhanced Edition, Alien: Isolation and Far Cry 6 |
+| `next` | the one next step for this game, from the files |
 | `preflight` | what to ask you once before the first start: charger, recording, overlays, free memory |
 | `wiki` | from [PCGamingWiki](https://www.pcgamingwiki.com): is there a built-in benchmark, is there a frame cap, how to lift it, what breaks |
 | `options` | what is there for this game already, how your PC differs from the one it was measured on, and what your agent should ask you; `--for steam-deck` for another machine |
 | `pack` | a finished patch as a zip for another machine, with the steps in it |
 | `goal` `status` `quit-check` `report` | turns "optimize it" into the brief; one line for you every few minutes; may it stop?; the final report from the books. `goal --limited-to "30 W"`: the same frame rate on a machine you hold back |
-| `rewrite new / run / show` | [Capture and replay](../skills/optimize-game/references/exact-rewrites.md) real calls, compare implementations byte for byte and time the survivors. Set allowed differences with `goal --fidelity exact\|visual\|trade`. |
+| `rewrite new / run / show` | [Capture and replay](../skills/optimize-game/references/exact-rewrites.md) real calls, compare implementations byte for byte and time the survivors. Set allowed differences with `goal --fidelity exact\|near\|visual\|trade`. |
 | `hunt` | where could the one broken thing sit? One thread that does everything, an old library, a lock, a wait |
+| `door in / walls / steps / grab / bundle / set / prove / keep / out` | [between a 64-bit Direct3D 12 game and Windows](../skills/optimize-game/references/direct3d12-door.md): what every step costs and is worth, whole steps saved for the search, all faster shaders at once, a helper thread for the game's Direct3D calls |
+| `search` | with the game closed: hundreds of versions of each saved shader, on real frames; only what draws the same stays |
+| `act teach / do / preset / recover` | the game's menus by themselves: load the save, set a graphics preset, come back after a freeze |
 | `lab new / try / look / prove / keep / off` | ideas inside the running game: flip a patch, a value, a shader or a whole graphics step on and off, and see what it gives |
 | `lab ride` | up to five ideas in turns while a benchmark or a ride goes on, judged for the whole way and for each part of it |
 | `lab same` | does a rewritten shader draw the same as the game's, byte for byte? Direct3D 11, on real draws, with controls |
@@ -24,7 +28,7 @@ Your agent runs these. You can too: `python skills/optimize-game/scripts/fps.py 
 | `lab spot` `lab set` `lab ceiling` | save the place where everything is measured; hold a value, such as the game's clock; leave out the dearest graphics steps all at once |
 | `price` `tried` | what every step of a frame costs in milliseconds (graphics card: Direct3D 11 and 12), and what was tried on it |
 | `bench setup / run / import / compare` | [PresentMon](https://github.com/GameTechDev/PresentMon) capture, or CSVs from CapFrameX and MangoHud; the verdict |
-| `session ready / record / show / against / turns` | records real play: where it is slow, what is dear there, and whether a benchmark draws the same thing. `turns` switches a finished patch on and off while you play and says what it gives |
+| `session ready / record / show / against / turns` | records real play, everything at once: where it is slow, what is dear there, and whether a benchmark draws the same thing. `turns` switches a finished patch on and off while you play and says what it gives |
 | `scene record / write / check / play / saves` | [a benchmark of your own](../skills/optimize-game/references/own-benchmark.md): you play a short way once, and it plays itself again, the same way, as often as needed. Copies your saves first |
 | `keys` | the switches of an installed patch, and what each does; `<key>=0` turns one off, also while the game runs |
 | `launch` `stop` | start the game through its own store, so that it is signed in; ask it to close politely |

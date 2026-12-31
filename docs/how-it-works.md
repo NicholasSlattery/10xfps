@@ -18,19 +18,22 @@
    If the benchmark shows something else, or there is none, it makes its own: you play a short way once, and from then on it plays itself, checks by pictures that it went the same way, and throws away every run that did not.
    Fast enough already? Then you can make it hard from the other side: the same frame rate on 30 watts.
    Stuck at 60? It tells you how much room is above it and what is known to break, and asks if you want it lifted.
-6. **Go into the code.** Known fixes first. Then it hunts for the one broken thing: UnhobbleX did not make PhysX 5% cheaper, it asked why it runs on one core.
-   After that it prices every step of a frame, on the processor and on the graphics card, names the
+6. **Record everything once.** You play for ten minutes. For a 64-bit Direct3D 12 game a door stands between the game and Windows meanwhile: it notes every frame's length and what each graphics step costs, looks at the processor now and then, and saves whole steps
+   with everything they read and write. Then it leaves out every step in turns, and all of them at once, to see what really holds the game up: single steps, or the engine's own code.
+7. **Go into the code, big steps first.** Known fixes first. Then it hunts for the one broken thing: UnhobbleX did not make PhysX 5% cheaper, it asked why it runs on one core.
+   With the game closed, a search tries hundreds of versions of each saved shader on your real frames: work whose result is multiplied by zero goes behind a question, and only versions that draw the same are kept. All winners go in together.
+   For everything else it prices every step of a frame, names the
    function behind each stutter that comes back at the same moment, and writes patches for them. **The game stays open while it does that**:
    it changes the code inside the running game, flips it on and off, and knows in 5 to 20 seconds if an idea is worth anything. If the unchanged game suddenly runs at another speed than before, it
    gives no verdict at all.
    Lower settings are offered last, and never counted as the win.
-7. **Not stop at "good enough".** The agent does not decide when it is done. `fps quit-check` does: it stays closed until the goal is reached, or
-   the five most expensive steps were each cured or measurably cannot be, or you say stop. Trims are not enough: the three dearest steps each need an attempt to replace them
+8. **Not stop at "good enough".** The agent does not decide when it is done. `fps quit-check` does: it stays closed until the goal is reached, or
+   the five most expensive steps were each cured or measurably cannot be, or you say stop. A wall that nobody attacked keeps it closed as well. Trims are not enough: the three dearest steps each need an attempt to replace them
    whole. Filling your screen's refresh rate is a milestone that it tells you about, not the finish line.
-8. **Shrink and install.** Keep the smallest set of changes that holds the win, put it into your game, and start it once. A patch that never ran is not a result.
-9. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
+9. **Shrink and install.** Keep the smallest set of changes that holds the win, put it into your game, and start it once. A patch that never ran is not a result.
+10. **Shrink the game too.** If its files compress well, it saves disk space with [the method CompactGUI uses](https://github.com/IridiumIO/CompactGUI),
    and checks that nothing got slower.
-10. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
+11. **Remember.** It writes down what worked and what did nothing. The next scan finds it.
 
 ## Why the delusional part
 Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a ridiculous number and a

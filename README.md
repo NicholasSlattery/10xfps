@@ -6,7 +6,7 @@ Lower settings do not count as a win. One command undoes what it changed.
 10xfps is a skill for Claude Code, Codex and other coding agents, for the PC games you own. It was mostly built with AI, which is why it has to prove
 every win.
 
-Ask for **exact rewrites** to compare replacements with recorded calls byte for byte. The [replay harness](skills/optimize-game/references/exact-rewrites.md) checks return values, writes and effects, then times candidates that match. An in-game benchmark decides whether a faster function helps the player. You can also allow visually equivalent changes or disclosed trade-offs.
+**You choose how close the picture must stay:** byte for byte the same, off by at most the smallest step a pixel can store, the same to the eye, or small losses too. The first two are checked by [replaying recorded frames](skills/optimize-game/references/direct3d12-door.md) and [recorded calls](skills/optimize-game/references/exact-rewrites.md), not by looking. A benchmark in the game decides whether a faster function helps you.
 
 <p>
 <a href="../../actions/workflows/test.yml"><img alt="tests" src="../../actions/workflows/test.yml/badge.svg"></a>
@@ -60,6 +60,15 @@ Metro reuses lighting and shadows between frames. These results cover visual che
 The benchmark ran 3 times a side with the lab version of the same parts. The picture looked the same.
 [Every part, and what failed](skills/optimize-game/knowledge/games/alien-isolation.md).</sub>
 
+| Far Cry 6, native 2560x1600, turning the camera | Before | After | |
+|---|---|---|---|
+| Ultra with ray tracing | 53.4 fps | **58.4 fps** | **+9%**, the same picture |
+| High / Medium / Low | 75.4 / 88.4 / 97.1 fps | **82.5 / 98.2 / 107.9 fps** | +9 / +11 / +11% |
+
+<sub>RTX 4060 laptop at full power, 5 runs a side in turns inside one start, the same settings on both sides. Not 10x. A helper thread makes the game's Direct3D calls, and seven shaders skip work whose result is thrown away.
+Measured with the lab version, which had an eighth shader that gave nothing. The build that `fps install` makes is the same code cleaned up. It passed its self test, and nobody has played with it yet.
+[Every part, and what failed](skills/optimize-game/knowledge/games/far-cry-6.md).</sub>
+
 You do not have to repeat the work. [Install the skill](#install), then tell your agent:
 
 > install the finished Metro Exodus patch
@@ -72,6 +81,7 @@ python 10xfps/skills/optimize-game/scripts/fps.py install "Metro Exodus Enhanced
 ```
 
 - **Alien: Isolation**: the same command with its name, and one round is enough.
+- **Far Cry 6**: the same, two rounds. Before the first it tests itself for a few minutes on a pretend game; it says how.
 - **Metro takes two rounds.** Run it, start the game and load a level, quit, run it again (also after you change between Ultra and Extreme). The second round builds the light part from your own game's shaders, because we do not ship game code.
 - **It needs** Python 3.10+, Windows, [Microsoft's free C++ Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) (several GB), and the game. It was measured on the Epic
   version; in any other it looks for the same code, and if an update changed some of it, it refuses and changes nothing.
@@ -116,10 +126,10 @@ Then just talk:
    look for something new. And at which picture quality you want to play, and whether it is for this PC or another one, such as a Steam Deck.
 3. **It sets a target nobody sane would set.** Ask an agent to "improve performance" and it stops at the first plausible improvement. Give it a
    ridiculous number and a benchmark, and it keeps going.
-4. **It measures the scene you complained about.** Is it the processor, the graphics card, or a frame cap?
-5. **It goes into the code.** Known fixes first. Then it looks for the one thing that is broken, like a physics library that uses a single core. And it prices every step of a frame in milliseconds and writes patches for the expensive ones. The game
-   stays open meanwhile: a patch is flipped on and off inside it, and 5 to 20 seconds later it knows if the idea is worth anything.
-6. **It is not allowed to stop early, or to play it safe.** A command decides when it is done, not the agent. It asks for real replacements of the most expensive
+4. **You play for ten minutes.** It records everything at once: frame times, what every step of a frame costs, what the processor does, and whole steps to work on later. Then it leaves out each step in turns and finds what really holds the game up.
+5. **It goes into the code, big steps first.** It looks for the one thing that is broken, like a physics library that uses a single core. For Direct3D 12 games it tries hundreds of versions of the game's own shaders on your recorded frames while the game is
+   closed. Other ideas are flipped on and off inside the running game, and 5 to 20 seconds later it knows if they are worth anything. Everything that won goes in together.
+6. **It is not allowed to stop early, or to play it safe.** A command decides when it is done, not the agent. It wants every wall attacked, and it asks for real replacements of the most expensive
    steps, not only trims. Or you say stop.
 7. **It keeps the smallest set of changes that holds the win**, and writes down what worked and what did nothing.
 
@@ -167,7 +177,8 @@ GitHub opens the pull request. `fps kb sync` brings everyone's notes to your PC.
 A weekly job (`fps radar`) checks for new releases of known fixes and looks for new ones, and posts what it finds as an issue, so the next UnhobbleX gets noticed within days.
 
 ### Most wanted
-- `measured` notes for any game. There are **two** so far.
+- `measured` notes for any game. There are **three** so far.
+- An evening with the Far Cry 6 build, and its numbers on any other PC
 - The Metro and Alien: Isolation patches on other graphics cards, on the Steam versions, on a Steam Deck, and after an evening of real play
 - UnhobbleX against [Shatter](https://github.com/Arecsu/shatter) in Mirror's Edge
 - DXVK against native Direct3D 9 on NVIDIA and AMD under Windows

@@ -8,7 +8,7 @@ benchmark looked plausible all the time. Tuned for it, you optimize a film nobod
 ## 1. Let the user play first
 
 ```
-fps session ready "<game>"      # game closed. The recorder goes in: it counts frames and reads the graphics card's clock, it changes no picture. Undo: fps lab off
+fps session ready "<game>"      # game closed. The recorder goes in: it counts frames and reads the graphics card's clock, it changes no picture. Undo: fps lab off, or fps door out for a Direct3D 12 game
 fps session record "<game>"     # game starts, the user plays as always, 10 minutes and some places that feel slow. Ends when the game closes
 fps session show "<game>"       # the slowest places with pictures, what was dear there, and which moments a benchmark should contain
 fps price "<game>" --session    # the price list of real play alone, menus and loading left out

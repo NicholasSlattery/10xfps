@@ -32,9 +32,7 @@ is what carries over to games.
 | Total War: ATTILA, up to 6x (developer's number) | one lock in the memory manager, and every thread queued for it |
 | A real session with this skill: +15 to 17% (3 runs a side, in the lab) | four trims: shadows in turns, less grass, light probes every second frame |
 
-The first two were not found by making things cheaper. Somebody asked **why does it work like this at all?** and threw it out. The third session ran 94 tests in
-three hours. 16 of its 52 cures left out hidden things and 11 took out waits; 3 replaced anything, all of them the same kind of tree stand-in. The upscaler was worth 15%, and got no
-cure beyond a newer file whose effect on the frame rate nobody measured. It was fast, honest and timid.
+The first two were not found by making things cheaper. Somebody asked **why does it work like this at all?** and threw it out. The third session ran 94 tests in three hours, 3 of them replaced anything. It was fast, honest and timid.
 
 So the books now ask for three things a careful mind skips:
 
@@ -80,6 +78,7 @@ So the question is asked by a command. `fps quit-check` reads the books, not you
 - Was each of the five most expensive steps cured (at least half of its cost gone), shown to be worth nothing even for free, or were two *different kinds* of cure measured
   on it? For the dearest three, was one of them a replacement?
 - Was the one broken thing looked for, and every strong lead answered?
+- Is there a wall that no graphics step gets the goal past, and did anybody attack it?
 - Does an idea still wait in the queue?
 - Was every lab win proven, or dropped? A proof of four changes at once belongs to the four together. Each step gets only what its own change gave alone.
 - Is the winner installed, and did the game run with it once?
@@ -92,48 +91,27 @@ Until then, lower settings and generated frames stay locked, and there is no rep
 
 Do not fill the books to get past it. A lazy "tried it, nothing" costs the user the win you were hired to find.
 
-## Fast is part of ambitious
+## Big first, and fast
 
-Delusion needs attempts. At three minutes per idea you get twenty an hour at best, and you start to defend the first one.
-At fifteen seconds you can afford the stupid ones, and one of those is usually it. So before the third idea, make the loop fast
-(`fps lab new`): the game stays open, the code changes under it.
+- **The first three attempts each aim at 15% of the frame or more.** An attempt that fails at 15% teaches you where the time is not. Twenty that succeed at 0.5% are inside the noise.
+- **Nothing under 3% gets a start of the game for itself.** It goes into the bundle, and the bundle is measured once.
+- **All winners at once**, against nothing. Only a bundle that loses is split in halves.
+- Delusion needs attempts. At three minutes an idea you defend the first one; at fifteen seconds you can afford the stupid ones, and one of those is usually it. So the game stays open and the code changes under it.
+- **What the search can do, do not do by hand.** In Far Cry 6 a program tried hundreds of versions of each shader on saved frames, with the game closed, and found reads that nobody would have looked for.
 
-The same session, in numbers: about 2.7 minutes per start of the game; 42 of 97 minutes in one stretch and 44 of 81 in another spent waiting; 25
-minutes lost to a "start in safe mode?" question nobody saw; 67 throwaway scripts. While five variants flipped inside one run gave the right order
-in all 18 windows of 5 seconds. That is why the lab, the watchdog and the commands exist.
-
-A later session, with the lab: one start instead of dozens, a verdict in 9 seconds. The time went elsewhere:
-
-| Lost | On | Now |
-|---|---|---|
-| 44 minutes | reading and building before the first idea ran | first idea within 15 minutes, `STATUS` says when it is overdue |
-| 25 minutes | one crash: back to the menu, the spot, the settings, the list | `fps lab spot` and `fps lab queue` are saved; `fps lab run` goes on |
-| 91 minutes | the helpers' best idea lay unread that long | every idea goes into the queue when it arrives, dearest first |
-| hours of writing | 36 scripts for things every game needs | `lab run`, `lab set 0x...`, `live --names`, `live --settings`, `gpu --frame` |
-
-The third session, ten hours for +23% with the same picture (3 runs a side, in the lab). What it lost, and what does it now:
+What earlier sessions lost their hours on, and what does it now:
 
 | Lost on | Now |
 |---|---|
-| the unchanged game was suddenly at 38 fps instead of 101, and ideas were judged on it | `NOT COMPARABLE`, before any verdict |
-| the game stood still whenever the user touched another window | the lab keeps it running |
-| pasted code that nothing called, measured as "does nothing" | the build names it |
-| ten shaders and nine keys, put together by hand for the last proof | `lab prove --everything`, `lab keep --shader all` |
-| one spot picked by hand, and nobody knew if it was a bad one | `lab tour` |
-| charger, recording and overlays, asked about one at a time over hours | `fps preflight`, once, before the first start |
-| helpers that ran out of their allowance with everything still in their heads | a folder each, `first.md` after 10 minutes, code on disk |
+| 44 minutes of reading before the first idea ran | `fps next`, and a reminder when it is overdue |
+| one thing recorded at a time, over dozens of starts | `fps session ready` and `record`: everything in ten minutes of play |
+| single trims, each tested alone, each inside the noise | the walls first, then bundles |
+| "out of reach", said before the engine's own code was opened | `quit-check` asks for an attack on the wall |
+| 25 minutes behind a "safe mode?" question nobody saw | every command watches for questions |
+| a crash: back to the menu, the save, the settings, the list | `fps act recover`, `fps lab run` goes on |
+| the unchanged game suddenly at 38 fps instead of 101, and ideas judged on it | `NOT COMPARABLE`, before any verdict |
+| "zero difference", because nothing was drawn there | controls first, and `NOTHING DRAWN` as an answer |
 | "what are you waiting for?" | say it before you wait |
-
-The Alien: Isolation session, and what is different now:
-
-| Lost on | Now |
-|---|---|
-| 52 minutes until the first cure ran: the lab knew graphics steps only in Direct3D 12 | `price`, `--skip` and `--shader` work in Direct3D 11 as well, 32-bit too |
-| a comparison tool for shaders, written for this one game | `lab same` |
-| "zero difference", several times, because nothing was drawn there | two controls first, and `NOTHING DRAWN` as an answer |
-| one idea for each run of the benchmark | `lab ride`: five in one run |
-| watts from different starts | `lab watts`, and `bench compare` shows energy a frame |
-| 25 starts, and the books said "0 ideas measured" | the status counts what the lab knows, and says what is not in the books |
 
 ## The other half: do not fool yourself
 
@@ -152,7 +130,7 @@ parts away from the game: reading separate sources, looking at disassembly, writ
 **Helpers bring ideas, the queue keeps them.** Give each one *one* question and the price list, and tell it to be bold: "replace this step altogether", "why is this on one thread",
 "how do the three best engines do this". Each answer goes into the queue at once: `fps lab add "<game>" "<idea>" --step ... --cure ... --worth 12 --by "helper 2"`, with `--risky`
 if it may crash. Ideas without code go in too, so that they are not forgotten. `fps lab run` tests the most promising first and the risky ones last.
-**A new round after every proven win**, with the new price list. In the session above six helpers started in minute 7, and none after that: they never saw the list the wins had made.
+**A new round after every proven win**, with the new price list.
 
 **A helper can stop at any moment**, because its allowance is used up or it crashed. So each one gets a folder of its own and three rules: `first.md` within 10 minutes (what it looks at, what it
 expects), code and findings to disk as they come, `result.md` at the end with the idea, the file and how to test it. Another helper goes on in the same folder, with the words "read what is there first".
