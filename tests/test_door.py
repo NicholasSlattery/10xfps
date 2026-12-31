@@ -2,6 +2,7 @@
 import json
 import re
 import struct
+import sys
 import time
 import unittest
 from pathlib import Path
@@ -286,7 +287,7 @@ class Door(Base):
             door.free(s, "door")
         with self.assertRaises(Fail):
             door.fits({**s, "anticheat": ["EasyAntiCheat"]})
-        with self.assertRaisesRegex(Fail, "Direct3D 12"):
+        with self.assertRaisesRegex(Fail, "Direct3D 12" if sys.platform == "win32" else "on Windows"):
             door.fits({**s, "apis": ["d3d11"]})
 
     def game_exe(self):
