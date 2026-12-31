@@ -247,10 +247,15 @@ class Driver:
     """with Driver(game, name) as d: d.to_start(); d.run() — as often as wanted."""
 
     def __init__(self, game: str, name: str, check=None, tell=lambda s: None):
-        self.s = read(game, name)
+        self.s = self._load(game, name)
         self.game, self.exe, self.check, self.tell = game, self.s["exe"], check, tell
         self.hands, self.at_end, self.windows = hands.Hands(self.exe), False, []
-        self.seconds = self.s["run"]["seconds"]
+        self.seconds = (self.s["run"] or {}).get("seconds", 0)
+
+    _load = staticmethod(read)
+
+    def keep(self) -> None:
+        keep(self.game, self.s)
 
     def __enter__(self):
         if not win.is_running(self.exe):
@@ -295,7 +300,7 @@ class Driver:
             began = self.hands.play(p["events"], p["seconds"], None if learn else before, self.check)
             if learn:
                 self.s[kind] = part(p, eyes.between(began, time.perf_counter()), kind)
-                keep(self.game, self.s)
+                self.keep()
 
     def to_start(self) -> None:
         """Back to where the run begins, whatever it takes: nothing, the way back, or the whole way from the main menu."""
@@ -336,7 +341,7 @@ class Driver:
             if g := look(self.exe):
                 seen.append((time.perf_counter() - began, g))
             self.s["run"] = part(p, seen, "run")
-            keep(self.game, self.s)
+            self.keep()
             return {"likeness": [1.0] * len(seen), "share": 1.0, "same": True, "first": True}
         return compare(p["views"], seen)
 

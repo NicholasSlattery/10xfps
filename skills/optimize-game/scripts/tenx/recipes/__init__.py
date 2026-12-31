@@ -36,7 +36,8 @@ def text_of(cso: Path) -> str:
 
 
 def bindings(ir: str) -> list[str]:
-    return sorted(re.findall(r"(?m)^; +(?:cbuffer|sampler|texture|UAV) +(.+?)\s*$", ir))
+    """Type, format, size, number and register of everything the shader is given. Names are left out: a stripped shader has none."""
+    return sorted(" ".join(x) for x in re.findall(r"(?m)^; .*?\b(cbuffer|sampler|texture|UAV) +(\S+) +(\S+) +(\S+) +(\S+) +(\d+|unbounded)\s*$", ir))
 
 
 class Assembler:
@@ -48,11 +49,12 @@ class Assembler:
         self.work, self.sdk = work, Path(shader._tool("dxc")).parent
         self.exe = patch.cl(work, "dxil-asm.cpp", "dxil-asm.exe", 64, dll=False, libs=())
 
-    def build(self, name: str, ir: str, original: str) -> bytes:
+    def build(self, name: str, ir: str, original: str, cso: Path | None = None) -> bytes:
+        """original: the text of the game's own shader. cso: its file, when the layout inside it has to go along."""
         src, out = self.work / f"{name}.ll", self.work / f"{name}.cso"
         src.write_text(ir, "utf-8")
         out.unlink(missing_ok=True)
-        r = subprocess.run([str(self.exe), str(self.sdk), str(src), str(out)], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
+        r = subprocess.run([str(self.exe), str(self.sdk), str(src), str(out), *([str(cso)] if cso else [])], capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL)
         if r.returncode or not out.is_file():
             raise Fail(f"The changed shader {name} was refused by Microsoft's validator:\n{r.stderr[-1500:]}")
         if bindings(text_of(out)) != bindings(original):

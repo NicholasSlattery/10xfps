@@ -1223,6 +1223,8 @@ class Lab(Base):
                 where = self.tmp / f"{bits}{timer}"
                 self.assertTrue(lab._loader(where, scanned, "winmm", bits, timer).is_file())
         for name, exe in patch.ready().items():
+            if ready.about(name)["door"]:
+                continue
             fake_exe(self.game / exe, ["winmm.dll"])
             patch.new({**self.scan(), "anticheat": [], "bits": 64, "exe": str(self.game / exe)}, "t-" + name[:20], "winmm", name)
             self.assertEqual(len(patch.build("t-" + name[:20])["build"]), 8)
@@ -1459,6 +1461,8 @@ static void install(void) { detour("+x", 0, "", 5, table[0].f, 0); }
 
     def test_the_bundled_patches_have_no_lost_code(self):
         for name, exe in patch.ready().items():
+            if ready.about(name)["door"]:
+                continue
             (self.tmp / "patch.c").write_text(patch.source({"exe": exe, "name": "x"}, name)[0], "utf-8")
             self.assertEqual(patch.unused(self.tmp), ([], []))
 
@@ -1528,7 +1532,7 @@ class Install(Base):
             a = ready.about(n)
             self.assertTrue(a["proof"] and a["best"], n)
             self.assertEqual(bool(a["build"]), (patch.TEMPLATES / "ready" / f"{n}.places.json").is_file(), n)  # fixed addresses need to be found again
-            keys = re.findall(r"(?m)^(\w+)=0$", patch.source({"exe": a["game"], "name": "x"}, n)[1])
+            keys = re.findall(r"(?m)^(\w+)=0$", patch.ready_ini(n))
             self.assertLessEqual(set(a["best"]), set(keys))
 
     @unittest.skipUnless(sys.platform == "win32", "Windows only")
@@ -1568,6 +1572,8 @@ class Install(Base):
     def test_every_address_of_a_ready_patch_can_be_looked_up(self):
         for n in patch.ready():
             source = patch.TEMPLATES / "ready" / f"{n}.c"
+            if ready.about(n)["door"]:  # touches no address
+                continue
             if not ready.about(n)["build"]:  # checks the bytes itself
                 self.assertIn("memcmp(b + look[i].at", source.read_text("utf-8"))
                 continue

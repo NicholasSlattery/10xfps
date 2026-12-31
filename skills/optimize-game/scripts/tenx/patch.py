@@ -89,6 +89,10 @@ def forward(folder: Path, proxy: str, bits: int) -> None:
     (folder / "target.txt").write_text(f"{proxy} {bits}\n", "utf-8")
 
 
+def ready_ini(name: str) -> str:
+    return "[patches]\n" + "".join(x + "\n" for x in re.findall(r"ini: (.+)", (TEMPLATES / "ready" / f"{name}.c").read_text("utf-8")))
+
+
 def source(scan: dict, finished: str | None = None) -> tuple[str, str]:
     """patch.c and its ini: the empty skeleton, or a finished patch."""
     exe = Path(scan["exe"]).name.lower()
@@ -96,8 +100,9 @@ def source(scan: dict, finished: str | None = None) -> tuple[str, str]:
         raise Fail(f"No finished patch {finished!r} for {exe}. There are: " + (", ".join(f"{k} ({v})" for k, v in ready().items()) or "none"))
     text, ini = (TEMPLATES / "patch.c").read_text("utf-8").replace("@GAME@", scan["name"]), "; one key per patch: 1 = on, 0 = off\n[patches]\n"
     if finished:
-        mine = (TEMPLATES / "ready" / f"{finished}.c").read_text("utf-8")
-        ini = "[patches]\n" + "".join(x + "\n" for x in re.findall(r"ini: (.+)", mine))
+        mine, ini = (TEMPLATES / "ready" / f"{finished}.c").read_text("utf-8"), ready_ini(finished)
+        if "\n * door: " in mine:
+            raise Fail(f"{finished} has no code of its own to go on from: it is the door (templates/door) with faster shaders. Install it with `fps install`, or go on with `fps door in`.")
         start, end = text.index("/* ---- your patches ---- */"), text.index("/* ---------------------- */")
         text = text[:start] + mine + "\n" + text[end:]
     return text, ini

@@ -1,7 +1,7 @@
 """Finished patches that come with the skill, installed with one command: `fps install "<game>"`.
 
 What the head of templates/ready/<name>.c says: game (the exe), build (its time stamp: the version the addresses belong to, places.py finds them again in others), ini (the keys, all off),
-best (the values that were measured), part (key | side | what it gave alone | what it does), proof (what all of it gave, and what nobody looked at),
+best (the values that were measured), keeps (how close the picture stays, a level of ledger.LEVELS; visual without it), door (no code of its own: templates/door, for calls that come from this DLL of the game), part (key | side | what it gave alone | what it does), proof (what all of it gave, and what nobody looked at),
 recipe (shaders to be made on this PC, see recipes/)."""
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import struct
 import zipfile
 from pathlib import Path
 
-from . import Fail, changes, home, patch, pe, places, win
+from . import Fail, changes, door, home, patch, pe, places, win
 
 
 def about(name: str) -> dict:
@@ -20,7 +20,7 @@ def about(name: str) -> dict:
 
     def said(key):
         return re.findall(rf"(?m)^(?:/\*| \*) {key}: (.+)$", head)
-    return {"name": name, "game": said("game")[0], "build": next(iter(said("build")), ""), "recipe": next(iter(said("recipe")), ""), "proof": said("proof"),
+    return {"name": name, "game": said("game")[0], "build": next(iter(said("build")), ""), "recipe": next(iter(said("recipe")), ""), "door": next(iter(said("door")), ""), "keeps": next(iter(said("keeps")), "visual"), "proof": said("proof"),
             "parts": [dict(zip(("key", "side", "alone", "what"), (y.strip() for y in x.split("|", 3)))) for x in said("part")],
             "best": dict(x.split("=", 1) for x in " ".join(said("best")).split())}
 
@@ -58,7 +58,9 @@ def _originals(folder: Path, roles: dict[str, int]) -> bool:
     for h in roles:
         to = folder / f"{h}.dxbc"
         if not to.is_file():
-            found = next((p for base in ("gpu", "lab") for p in (home() / base).glob(f"*/shaders/cs-{h}.dxbc")), None)
+            found = next((p for base in ("gpu", "lab", "door") for x in ("dxbc", "dxil") for p in (home() / base).glob(f"*/shaders/cs-{h}.{x}")), None)
+            if (mine := folder / f"cs-{h}.dxbc").is_file():  # as the door names them
+                found = mine
             if found:
                 shutil.copyfile(found, to)
         if to.is_file() and _hash(to) != h:
@@ -93,6 +95,8 @@ def install(scan: dict, name: str | None = None) -> dict:
     where = home() / "patches" / a["name"]
     if where.exists() and not (where / "made-by-install").is_file():
         raise Fail(f"{where} is work of your own with the same name. Move it first.")
+    if a["door"]:
+        door.free(scan, a["name"])
     recipe, code = _shaders(a, exe)
     new = where.with_name(a["name"] + ".new")  # built first: if anything goes wrong, what is installed stays installed
     shutil.rmtree(new, ignore_errors=True)
@@ -112,9 +116,11 @@ def install(scan: dict, name: str | None = None) -> dict:
         shutil.move(str(p), where / p.name)
     new.rmdir()
     (where / "made-by-install").write_text(built["build"], "utf-8")
-    m = changes.apply(scan, a["name"], [str(where / Path(built["dll"]).name), str(where / f"{a['name']}.ini")], [], leaves=[f"{a['name']}.log"])
+    dlls = [Path(x).name for x in built.get("dlls", [built["dll"]])]
+    m = changes.apply(scan, a["name"], [*(str(where / x) for x in dlls), str(where / f"{a['name']}.ini")], [], leaves=[f"{a['name']}.log"])
     try:
-        patch.let_live(exe.parent / Path(built["dll"]).name, 3)
+        for x in dlls:
+            patch.let_live(exe.parent / x, 3)
     except Fail as e:
         changes.undo(m["id"], force=True)
         raise Fail(f"{e} Everything was taken out of the game again.") from e
@@ -142,6 +148,8 @@ def _shaders(a: dict, exe: Path) -> tuple:
 def _build(scan: dict, a: dict, new: Path, mine: list[dict], recipe, code: dict | None, save: Path | None) -> tuple[dict, dict]:
     exe, keys = Path(scan["exe"]), _keys(recipe)
     new.mkdir(parents=True)
+    if a["door"]:
+        return _door(scan, a, new, mine, recipe, code, save)
     text, ini = patch.source(scan, a["name"])
     if t := places.table(_code(a)):
         text, lost = places.move(text, exe, t)
@@ -165,6 +173,28 @@ def _build(scan: dict, a: dict, new: Path, mine: list[dict], recipe, code: dict 
     built = patch.build(new.name, a["name"])
     patch.let_live(Path(built["dll"]), 4)
     return built, values
+
+
+def _door(scan: dict, a: dict, new: Path, mine: list[dict], recipe, code: dict | None, save: Path | None) -> tuple[dict, dict]:
+    """A patch without code of its own: the door between the game and Direct3D 12, with this game's faster shaders in it."""
+    door.fits(scan)
+    if not (scan.get("toy") or door.tested()):
+        raise Fail("This patch stands between the game and Direct3D. It has to prove itself on this PC first, about four minutes, a small window shows up: fps lab selftest --only door")
+    code = code or {}
+    lost = [h for h in recipe.HASHES if h not in code] if recipe and save else []
+    dlls = door.build(new, a["name"], False, code, tuple(lost), a["door"])
+    values = {k: v for k, v in a["best"].items() if code or k not in _keys(recipe)}
+    values.update({k: v for k, v in _chosen(Path(scan["exe"]).parent / f"{a['name']}.ini", mine).items() if k in values and (k not in _keys(recipe) or v != "0")})
+    ini = patch.ready_ini(a["name"])
+    for k, v in values.items():
+        ini = re.sub(rf"(?m)^{k}=.*$", f"{k}={v}", ini)
+    if lost:
+        save.mkdir(parents=True, exist_ok=True)
+        ini += f"[door]\nsave={patch.plain(save)}\n"
+    patch.write_ini(new / f"{a['name']}.ini", ini)
+    for x in dlls:
+        patch.let_live(x, 4)
+    return {"dll": str(dlls[0]), "dlls": [str(x) for x in dlls], "ini": str(new / f"{a['name']}.ini"), "build": door.fingerprint()}, values
 
 
 CARRY = """{game}: {name}, for {device}
@@ -210,7 +240,8 @@ def pack(scan: dict, device: dict, name: str | None = None) -> dict:
                             shaders="It holds shaders changed from your own copy of the game: for your own machines only, do not upload or share this file.\n" if code else "")
         out.unlink(missing_ok=True)
         with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as z:
-            z.write(built["dll"], dll)
+            for x in built.get("dlls", [built["dll"]]):
+                z.write(x, Path(x).name)
             z.write(built["ini"], f"{a['name']}.ini")
             z.writestr("READ-ME.txt", text)
     finally:

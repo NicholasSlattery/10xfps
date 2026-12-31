@@ -11,13 +11,13 @@ from . import Fail, home
 DAYS = 7
 LIMIT = 500 << 20  # downloads, caches and recordings together
 SPARE = 2 << 30  # never fill the last 2 GB of a drive
-FOLDERS = ("bin", "cache", "changes", "downloads", "gpu", "looks", "packs", "runs", "sessions", "synced", "tools")
+FOLDERS = ("bin", "cache", "changes", "door", "downloads", "gpu", "looks", "packs", "runs", "sessions", "synced", "tools")
 MINE = ("knowledge", "lab", "patches", "scenes")  # written by the user or their agent: these stay until asked for
 WHAT = {"downloads": "downloaded fixes (can be fetched again)", "packs": "patches packed for another machine (can be made again)", "recordings": "raw recordings (the results are kept)",
         "pictures": "screenshots and heatmaps", "cache": "PCGamingWiki pages and other things looked up", "old builds": "earlier builds of patches", "old backups": "backups of changes already undone",
         "backups": "backups that make undo work", "tools": "tools you still use", "programs": "PresentMon and Butteraugli",
         "scenes": "your own benchmarks, with copies of the game's saves", "sessions": "recordings of real play", "old sessions": "recordings of real play, all but the newest five of a game",
-        "results": "benchmark results and profiles", "patches": "engine patches you wrote", "lab": "the lab, including private replay captures, adapters and reports", "notes": "your notes and the shared ones"}
+        "results": "benchmark results and profiles", "patches": "engine patches you wrote", "lab": "the lab, including private replay captures, adapters and reports", "notes": "your notes and the shared ones", "saved frames": "graphics steps saved from the game for the search (record again)", "door": "the search's results: faster shaders made from your own games, prices, walls"}
 
 
 def size(path: Path) -> int:
@@ -55,6 +55,8 @@ def disposable() -> list[tuple[str, Path]]:
     out += [("pictures", p) for p in h.glob("looks/*")] + [("cache", p) for p in h.glob("cache/*")]
     out += [("packs", p) for p in h.glob("packs/*")]
     out += [("pictures", p) for p in h.glob("scenes/*/*-lost*.png")]
+    out += [("old builds", p) for x in ("door/*/build", "door/*/work", "door/selftest-*") for p in h.glob(x)]
+    out += [("saved frames", p) for p in h.glob("door/*/grab")]  # use, found and shaders stay: hours of search, and small
     for game in h.glob("sessions/*"):
         out += [("old sessions", p) for p in sorted((p for p in game.glob("*") if p.is_dir()), reverse=True)[5:]]
     return out + [("old backups", d) for m in history() if m["undone"] and (d := h / "changes" / m["id"] / "files").is_dir()]
@@ -96,9 +98,9 @@ def report() -> dict:
     loose: dict[str, int] = {}
     for group, p in disposable():
         loose[group] = loose.get(group, 0) + size(p)
-    ours, theirs = (sum(size(p) for g, p in disposable() if h / x in p.parents) for x in ("lab", "scenes"))
+    ours, theirs, saved = (sum(size(p) for g, p in disposable() if h / x in p.parents) for x in ("lab", "scenes", "door"))
     keep = {"backups": size(h / "changes") - loose.get("old backups", 0), "tools": size(h / "tools"), "programs": size(h / "bin"),
-            "patches": size(h / "patches"), "lab": size(h / "lab") - ours, "scenes": size(h / "scenes") - theirs, "sessions": size(h / "sessions") - loose.get("old sessions", 0),
+            "patches": size(h / "patches"), "lab": size(h / "lab") - ours, "door": size(h / "door") - saved, "scenes": size(h / "scenes") - theirs, "sessions": size(h / "sessions") - loose.get("old sessions", 0),
             "results": sum(size(p) for p in h.glob("runs/*/*") if p.name != "raw"), "notes": size(h / "knowledge") + size(h / "synced")}
     return {"folder": str(h), "total": size(h), "can_go": loose, "kept": keep}
 
