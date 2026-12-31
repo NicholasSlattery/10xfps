@@ -48,25 +48,8 @@ Sort what you see into one of these, because each has its own cure:
 | File read on the render thread (`NtReadFile` under it) | read ahead into the file cache |
 | Memory freed and allocated again in bulk | keep and reuse it |
 
-### Worked example: Metro Exodus Enhanced Edition
-Four things this method found in one evening, in a game people call "just heavy". 25 ms per frame at the time:
-
-| Found | How it showed | Cure |
-|---|---|---|
-| Grass is sorted by size / distance², worked out again for every comparison: 4.0 ms | `_Sort` high in *costs*, one caller | work it out once per blade, radix sort: same order |
-| No controller plugged in, so all four slots are asked every frame: 1.3 ms | `XInputGetState` under the input manager, device functions below it | remember empty slots, look for new pads on another thread |
-| 96 ms hitch when the first furry animal appears | main thread waits in `backend_alloc`; at that moment the *render* thread builds a HairWorks asset | build it while loading |
-| Smaller hitch in the driver | `setup_gfx_state` stuck once | a draw state seen for the first time |
-
-Fixes for the first two were built. The new sort was 10 times faster in the test program, with identical results. **In the game: no
-measurable gain**, neither at the user's settings (graphics card at its power and heat limit) nor at 720p (76 against 72 to 75 fps, inside the
-spread). They were taken out again. A cheaper function only helps when that thread is what the frame waits for.
-
-Later, with a price list of the graphics card's side: sun shadows 3.1 to 3.4 of about 11 ms, G-buffer 2.6 to 3.5, DLSS 1.5, denoiser 0.7 to 0.8, ray tracing
-structures 0.6. Drawing the far shadow levels in turns gave 76.5 -> 85.3 fps, flipped inside one run (explored, not proven with 3 runs). That
-list should have been made first.
-
-The lesson of row three: the thread that waits is not the guilty one. Look at what the *others* did in the same milliseconds.
+**Two lessons from Metro Exodus.** The grass sort took 4.0 of 25 ms. The new one was 10 times faster in the test program with the same result, and gave the game nothing: the graphics card was the limit. A cheaper function only helps when
+that thread is what the frame waits for. And a 96 ms hitch showed the main thread waiting in the allocator; at that moment the *render* thread was building an asset. The thread that waits is not the guilty one: look at what the others did.
 
 **Before replacing a function or shader**, follow [Exact rewrites](exact-rewrites.md). Replay the original and competing implementations offline, then use the lab to measure the effect on the player. Identifying the right code location only verifies where to apply the change.
 
@@ -74,6 +57,16 @@ The lesson of row three: the thread that waits is not the guilty one. Look at wh
 Test yours against the original method on thousands of random inputs *before* it goes near the game: same result, and how much faster.
 
 ## 2. Open the lab
+(A 64-bit Direct3D 12 game? Start with [the door](direct3d12-door.md): it measures more in one start, and lives in games that close with the lab's timer in them. The lab without its timer, `--no-timer`, still runs your `patch.c`.)
+
+```
+fps lab new "<game>"                       # tests itself on pretend games first, then goes in; undo: fps lab off
+fps lab try "<game>" "shadows for free" --free --skip 4096x4096 --step "4096x4096"       # what is it worth at most?
+fps lab try "<game>" "shadows in turns" --flip turns --cure reuse --step "4096x4096"     # your code, in patch.c
+fps lab prove "<game>" --name turns --flip turns --same-picture                          # 3 runs a side, same start, at the saved spot
+fps tried "<game>" --step "4096x4096" --cure reuse --proof bench:turns-off:turns-on
+```
+
 `fps lab new "<game>"` puts a small loader next to the exe (a stand-in for a DLL the game loads anyway). Everything else lies in
 `~/.10xfps/lab/<game>/`, outside the game. Start the game once. From now on it stays open:
 
@@ -150,7 +143,20 @@ Make the suspect disappear in the crudest way before you write a cure. The pictu
 ### Then the cure
 A graphics step? Go down the list in [Wasted graphics work](wasted-graphics-work.md) first: the picture stays, and it is the quickest to write.
 
-Go through the kinds of cure in SKILL.md, and take a *different kind* when one fails. What usually fits:
+| Kind | |
+|---|---|
+| **`replace`** | throw the whole step out; another method or library does its job: your own pass, a newer upscaler, own allocator, DXVK |
+| **`parallel`** | split over all cores what one thread does now: physics, animation, visibility, streaming |
+| `rewrite` | a cheaper function or shader with the same result |
+| `reuse` | keep last frame's result, refresh parts of it in turns (far shadows, reflections, light probes, crowds) |
+| `half-rate` | every second frame, or half the resolution with a good upscale |
+| `skip-hidden` | leave out what is off screen, covered, tiny or far |
+| `cache` | work it out once, until its input changes |
+| `move` | to another thread, to the async compute queue, or to loading time |
+| `batch` | many small jobs as one |
+| `no-wait` | take out the lock, the `Sleep`, the wait for the other side |
+
+Each of the three dearest steps gets a replacement, a parallel version or a replay-verified rewrite. Take a *different kind* when one fails. What usually fits:
 
 | Step | First idea | Second |
 |---|---|---|

@@ -1,5 +1,7 @@
 # Capture a function, compare replacements and measure the game
 
+A compute shader of a 64-bit Direct3D 12 game needs none of this: `fps search` captures, replays and compares by itself ([the door](direct3d12-door.md)). This page is for the engine's own functions, and for shaders elsewhere.
+
 Use this for eligible offline Windows games without anti-cheat. Follow the skill's vetting, backup, lab self-test and undo rules. The CLI never discovers a function signature or serializes arbitrary process memory for you. Write a small, reviewed adapter for the specific call. If you cannot bound its inputs and effects, leave it unverified. Never install a visual approximation for an exact-only user.
 
 ## Pick the problem
